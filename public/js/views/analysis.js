@@ -6,7 +6,8 @@ import { html, raw, el, icon, toast, modal, copyText } from '../dom.js';
 import { Chess, parsePgn, START_FEN } from '/shared/chess.js';
 import { MATE, formatScore } from '/shared/engine.js';
 import { Board } from '../board.js';
-import { PlayerBar, MoveList, navButtons, gameShell, frameOf, EngineClient } from '../components.js';
+import { PlayerBar, MoveList, navButtons, gameShell, frameOf } from '../components.js';
+import { StockfishClient } from '../stockfish.js';
 import { sound } from '../sound.js';
 import { winPct, runReview as startReviewJob, cachedReview, graphSvg, summaryTable, betterMove } from '../review.js';
 
@@ -47,7 +48,7 @@ export default async function analysis(root, { query }) {
   let review = null; // { evals: [], best: [], tags: {}, acc: {w,b}, counts }
   let reviewing = false;
 
-  const engine = new EngineClient();
+  const engine = new StockfishClient();
   let reviewJob = null;
 
   // ------------------------------------------------------------ layout

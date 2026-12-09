@@ -6,12 +6,12 @@
 import { START_FEN, Chess } from '/shared/chess.js';
 import { MATE } from '/shared/engine.js';
 import { html, raw, el, icon } from './dom.js';
-import { EngineClient } from './components.js';
+import { StockfishClient } from './stockfish.js';
 
 export const winPct = (cp) => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
 export const toCp = (s) => (Math.abs(s) > MATE - 200 ? (s > 0 ? 10000 : -10000) : Math.max(-3000, Math.min(3000, s)));
 
-const CACHE_KEY = 'rk.reviews.v1';
+const CACHE_KEY = 'rk.reviews.v2'; // v2: reviewed by Stockfish
 const CACHE_MAX = 40;
 
 function cacheKey(startFen, moves) { return `${startFen}|${moves.join(' ')}`; }
@@ -74,7 +74,7 @@ export function summarize(startFen, moves, evals, best) {
 export function runReview({ startFen = START_FEN, moves, onProgress }) {
   const hit = cachedReview(startFen, moves);
   if (hit) return { promise: Promise.resolve(hit), cancel() {} };
-  const engine = new EngineClient();
+  const engine = new StockfishClient();
   const total = moves.length + 1;
   // Spend roughly 20 seconds on a long game, less per move as games get longer.
   const timeMs = Math.round(Math.max(120, Math.min(350, 20000 / total)));

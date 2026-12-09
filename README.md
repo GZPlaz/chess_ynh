@@ -12,6 +12,7 @@ No npm dependencies, no build step, no external services: one Node process and a
 - **Challenge links** for friends: pick time control, colour, rated or casual.
 - **Live games** with server-side clocks and increments, premoves, draw offers, resign, abort, rematch, in-game chat, PGN download, and spectating (the Watch page).
 - **Eight computer opponents** from about 250 to about 2300. Each has a different personality, and you can use hints and takebacks. Bot games run in the browser, survive a page reload, and are saved to your history when you are logged in. They work without an account.
+- **Stockfish** runs in the player's browser for analysis, game review and engine assist. It is Stockfish 19, the lite WebAssembly build, about 1.8 MB and cached after the first visit. If a browser cannot run it, the site falls back to its own engine.
 - **Analysis board** with a live engine, an eval bar and the best line. You can import PGN or FEN.
 - **Game review**: every move is checked by the engine and marked as an inaccuracy (?!), mistake (?) or blunder (??). The review shows the better move, an accuracy score for each player and an evaluation graph.
 - **Leaderboard** for each speed.
@@ -74,7 +75,9 @@ npm test
 | Path | What |
 |---|---|
 | `shared/chess.js` | Rules: 0x88 move generator, make/unmake, Zobrist hashing, SAN, FEN, PGN. Used by both the server and the browser. |
-| `shared/engine.js` | Alpha-beta search with iterative deepening, transposition table, quiescence, null-move pruning and late move reductions. Weaker bots add evaluation noise and occasional random moves. |
+| `public/vendor/stockfish/` | Stockfish 19 (GPLv3), used for analysis, review and engine assist. See the README there for licence and source links. |
+| `public/js/stockfish.js` | Talks UCI to Stockfish in a Web Worker and falls back to the built-in engine. |
+| `shared/engine.js` | The built-in engine, used by the bots: alpha-beta search with iterative deepening, transposition table, quiescence, null-move pruning and late move reductions. Weaker bots add evaluation noise and occasional random moves. |
 | `shared/bots.js` | The bot roster. |
 | `server/` | HTTP server and routing (`app.js`), live games and clocks (`games.js`), pairing and challenges (`lobby.js`), Elo (`ratings.js`), sessions, passwords and roles (`auth.js`), reports, bans and staff tools (`moderation.js`), schema and migrations (`db.js`). |
 | `public/` | The single-page app: plain ES modules, a hand-drawn SVG piece set, synthesised sounds. The engine runs in a Web Worker. |
@@ -83,4 +86,4 @@ Security notes: passwords are hashed with scrypt, and session tokens are stored 
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The bundled Stockfish files in `public/vendor/stockfish/` are GPLv3; see the README in that folder.

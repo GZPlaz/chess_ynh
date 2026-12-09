@@ -3,7 +3,7 @@
 // preferred move. Used by live games and bot games.
 
 import { html, icon } from './dom.js';
-import { EngineClient } from './components.js';
+import { StockfishClient } from './stockfish.js';
 import { formatScore } from '/shared/engine.js';
 
 export class EngineAssist {
@@ -31,7 +31,7 @@ export class EngineAssist {
     const key = active && myTurn && !this.hidden ? `${startFen}|${moves.join(' ')}` : (active ? (this.hidden ? 'hidden' : 'wait') : 'off');
     if (key === this.key) return;
     this.key = key;
-    this.engine ??= new EngineClient();
+    this.engine ??= new StockfishClient();
     this.engine.stop();
     this.board.setAutoArrows([]);
     if (!active) { this.slot.innerHTML = ''; return; }

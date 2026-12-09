@@ -31,6 +31,7 @@ const MIME = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
   '.json': 'application/json; charset=utf-8',
+  '.wasm': 'application/wasm',
   '.webmanifest': 'application/manifest+json',
   '.txt': 'text/plain; charset=utf-8',
 };
@@ -39,7 +40,7 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'same-origin',
   'X-Frame-Options': 'DENY',
   'Content-Security-Policy':
-    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; " +
+    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; " +
     "worker-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 };
 
@@ -448,10 +449,19 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
       try { stat = fs.statSync(file); } catch { continue; }
       if (!stat.isFile()) continue;
       const ext = path.extname(file).toLowerCase();
+      // Vendored files carry their version in the name, so they never change.
+      const cache = decoded.startsWith('/vendor/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+      const etag = `"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`;
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, { ETag: etag, 'Cache-Control': cache, ...SECURITY_HEADERS });
+        res.end();
+        return true;
+      }
       res.writeHead(200, {
         'Content-Type': MIME[ext] || 'application/octet-stream',
         'Content-Length': stat.size,
-        'Cache-Control': 'no-cache',
+        'Cache-Control': cache,
+        ETag: etag,
         ...SECURITY_HEADERS,
       });
       if (req.method === 'HEAD') res.end();
