@@ -35,6 +35,8 @@ const MIME = {
   '.webmanifest': 'application/manifest+json',
   '.txt': 'text/plain; charset=utf-8',
 };
+export const BOT_GAME_TTL_MS = 12 * 3600000;
+
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'same-origin',
@@ -82,6 +84,12 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
       for (const res of userStreams.get(userId) ?? []) res.end();
       userStreams.delete(userId);
       for (const set of games.watchers.values()) for (const w of set) if (w.userId === userId) w.res.end();
+    },
+    // Signed out by staff: open tabs drop back to logged-out.
+    onSignedOut(userId) {
+      notifyUser(userId, 'signedout', {});
+      for (const res of userStreams.get(userId) ?? []) res.end();
+      userStreams.delete(userId);
     },
   });
 
@@ -349,6 +357,7 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
   gameAction('draw/decline', (g, user) => { games.declineDraw(g, user); });
   gameAction('rematch', (g, user) => ({ rematchId: games.rematch(g, user) }));
   gameAction('chat', (g, user, body) => {
+    if (user.muted) throw new HttpError(403, 'A moderator has turned off chat for your account.');
     if (!chatLimiter.check(String(user.id))) throw new HttpError(429, 'Slow down a little.');
     games.chat(g, user, body.text);
   });
@@ -356,8 +365,7 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
   route('POST', '/api/bot-games', async (ctx) => {
     const user = requireUser(ctx);
     const body = await ctx.body();
-    const id = games.recordBotGame(user, body);
-    return { id };
+    return games.recordBotGame(user, body);
   });
 
   // lobby
@@ -406,6 +414,13 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
     return { ok: true };
   });
   route('POST', '/api/admin/users/:name/role', async (ctx) => { mod.setRole(ctx.user, ctx.params.name, (await ctx.body()).role); return { ok: true }; });
+  route('POST', '/api/mod/users/:name/mute', async (ctx) => { mod.setMuted(ctx.user, ctx.params.name, !!(await ctx.body()).muted); return { ok: true }; });
+  route('POST', '/api/admin/users/:name/signout', (ctx) => { mod.signOutEverywhere(ctx.user, ctx.params.name); return { ok: true }; });
+  route('POST', '/api/admin/users/:name/password', (ctx) => ({ password: mod.resetPassword(ctx.user, ctx.params.name) }));
+  route('POST', '/api/admin/users/:name/rename', async (ctx) => ({ username: mod.rename(ctx.user, ctx.params.name, (await ctx.body()).username) }));
+  route('POST', '/api/admin/users/:name/bio', async (ctx) => { mod.setBio(ctx.user, ctx.params.name, (await ctx.body()).bio); return { ok: true }; });
+  route('POST', '/api/admin/users/:name/reset-ratings', (ctx) => { mod.resetRatings(ctx.user, ctx.params.name); return { ok: true }; });
+  route('POST', '/api/owner/users/:name/delete', async (ctx) => { mod.deleteAccount(ctx.user, ctx.params.name, (await ctx.body()).confirm); return { ok: true }; });
   route('POST', '/api/owner/users/:name/assist', async (ctx) => { mod.setAssist(ctx.user, ctx.params.name, !!(await ctx.body()).enabled); return { ok: true }; });
 
   route('GET', '/api/events', (ctx) => {
@@ -553,10 +568,15 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
     db.close();
   });
 
-  // housekeeping: expired sessions
-  const sweep = setInterval(() => {
-    db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
-  }, 3600000);
+  // housekeeping: expired sessions, and bot games older than 12 hours.
+  // Deleting a bot game keeps the rating it earned; only the game record goes.
+  function sweepOld() {
+    const now = Date.now();
+    db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now);
+    db.prepare('DELETE FROM games WHERE bot_id IS NOT NULL AND created_at < ?').run(now - BOT_GAME_TTL_MS);
+  }
+  sweepOld();
+  const sweep = setInterval(sweepOld, 10 * 60000);
   sweep.unref();
 
   server.closeAllStreams = () => {
@@ -565,5 +585,5 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
     for (const r of anonStreams) r.end();
   };
 
-  return { server, db, games, lobby, mod };
+  return { server, db, games, lobby, mod, sweep: sweepOld };
 }

@@ -227,3 +227,32 @@ test('static files and path traversal', async () => {
     await app.stop();
   }
 });
+
+test('bot games can be rated in the separate computer rating', async () => {
+  const app = await start();
+  try {
+    const a = client(app.base);
+    await a.call('POST', '/api/auth/register', { username: 'fern', password: 'password1' });
+    const scholar = ['e2e4', 'e7e5', 'f1c4', 'b8c6', 'd1h5', 'g8f6', 'h5f7'];
+    let r = await a.call('POST', '/api/bot-games', { botId: 'felix', color: 'w', moves: scholar, result: '1-0', reason: 'checkmate', rated: true });
+    assert.equal(r.body.rated, true);
+    assert.ok(r.body.ratingDiff > 0 && r.body.ratingDiff < 10, `beating an 850 bot from 1200 is worth little: ${r.body.ratingDiff}`);
+    r = await a.call('GET', '/api/me');
+    assert.equal(r.body.user.ratings.computer.games, 1);
+    assert.equal(r.body.user.ratings.blitz.games, 0, 'ratings against people are untouched');
+    // a second rated game inside a minute is recorded as casual
+    r = await a.call('POST', '/api/bot-games', { botId: 'felix', color: 'w', moves: scholar, result: '1-0', reason: 'checkmate', rated: true });
+    assert.equal(r.body.rated, false);
+    // hints make a game casual
+    app.db.prepare('UPDATE games SET ended_at = ended_at - 120000').run();
+    r = await a.call('POST', '/api/bot-games', { botId: 'felix', color: 'w', moves: scholar, result: '1-0', reason: 'checkmate', rated: true, hints: 1 });
+    assert.equal(r.body.rated, false);
+    r = await a.call('POST', '/api/bot-games', { botId: 'archivist', color: 'w', moves: scholar.slice(0, 6), result: '0-1', reason: 'resignation', rated: true });
+    assert.equal(r.body.rated, true);
+    assert.ok(r.body.ratingDiff <= 0 && r.body.ratingDiff > -10, 'losing to the strongest bot costs little');
+    r = await a.call('GET', '/api/leaderboard?category=computer');
+    assert.equal(r.body.players[0].username, 'fern');
+  } finally {
+    await app.stop();
+  }
+});

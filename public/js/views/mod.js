@@ -3,12 +3,12 @@
 // hides controls the signed-in account is not allowed to use.
 
 import { get, post } from '../api.js';
-import { html, raw, el, icon, avatar, timeAgo, toast, modal, CATEGORY_NAMES } from '../dom.js';
+import { html, raw, el, icon, avatar, timeAgo, toast, modal, copyText, CATEGORY_NAMES } from '../dom.js';
 import { store, navigate, isStaff, refreshMe } from '../app.js';
 import { gameRow } from './profile.js';
 
 const ROLE_NAMES = { user: 'Player', mod: 'Moderator', admin: 'Admin', owner: 'Owner' };
-const RATED = ['bullet', 'blitz', 'rapid'];
+const RATED = ['bullet', 'blitz', 'rapid', 'computer'];
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export default async function modView(root, { query }) {
@@ -103,6 +103,19 @@ export default async function modView(root, { query }) {
         showReports();
       } catch (err) { toast(err.message, 'error'); b.disabled = false; }
     };
+  }
+
+  function confirmDialog(title, text, yes) {
+    return new Promise((resolve) => {
+      let answered = false;
+      const box = el(html`<div><h2>${title}</h2><p>${text}</p>
+        <div class="row" style="justify-content:flex-end;margin-top:14px">
+          <button class="btn btn-ghost" data-no>Cancel</button><button class="btn btn-danger" data-yes>${yes}</button>
+        </div></div>`);
+      const m = modal(box, { onClose: () => { if (!answered) resolve(false); } });
+      box.querySelector('[data-no]').onclick = () => m.close();
+      box.querySelector('[data-yes]').onclick = () => { answered = true; resolve(true); m.close(); };
+    });
   }
 
   function confirmBan(name) {
@@ -214,9 +227,42 @@ export default async function modView(root, { query }) {
           <select class="input" name="role" style="width:auto">${u.can.roles.map((r) => html`<option value="${r}" ${r === u.role ? 'selected' : ''}>${ROLE_NAMES[r]}</option>`)}</select>
           <button class="btn">Save</button></form>` : ''}
         ${u.can.assist ? html`<div class="row assist-row">
-          <span class="grow">Engine assist <span class="small faint">· shows this player the engine's top move during their live games</span></span>
+          <span class="grow">Engine assist <span class="small faint">· shows this player the engine's top move during their games, against people and bots</span></span>
           <button class="btn ${u.assist ? 'btn-danger' : ''}" data-act="assist">${u.assist ? 'Turn off' : 'Turn on'}</button></div>` : ''}
       </div>` : u.assist ? html`<div class="card small muted">${icon('bulb', 15)} The owner has turned on engine assist for this account.</div>` : ''}
+
+      ${u.can.mute || u.can.account ? html`<div class="card advanced">
+        <h3>Account controls</h3>
+        ${u.can.mute ? html`<div class="ctl">
+          <div class="grow"><b>Chat</b><div class="small faint">${u.muted ? 'Muted: they cannot send chat messages in games.' : 'They can chat in their games.'}</div></div>
+          <button class="btn" data-act="mute">${u.muted ? 'Unmute' : 'Mute chat'}</button></div>` : ''}
+        ${u.can.account ? html`
+        <div class="ctl">
+          <div class="grow"><b>Sessions</b><div class="small faint">${u.sessions ? `${plural(u.sessions, 'active session')}, last login ${timeAgo(u.lastLogin)}` : 'Not logged in anywhere.'}</div></div>
+          <button class="btn" data-act="signout" ${u.sessions ? '' : 'disabled'}>Sign out everywhere</button></div>
+        <div class="ctl">
+          <div class="grow"><b>Password</b><div class="small faint">Sets a temporary password and signs them out. Give it to them privately.</div></div>
+          <button class="btn" data-act="password">Reset password</button></div>
+        <form class="ctl" data-form="rename">
+          <div class="grow"><b>Username</b><div class="small faint">Their games and ratings move with them.</div></div>
+          <input class="input" name="username" value="${u.username}" maxlength="20" style="width:170px" required>
+          <button class="btn">Rename</button></form>
+        <form class="ctl ctl-stack" data-form="bio">
+          <div class="row between"><b>Bio</b><button class="btn btn-sm">Save bio</button></div>
+          <input class="input" name="bio" value="${u.bio}" maxlength="300" placeholder="Empty">
+        </form>
+        <div class="ctl">
+          <div class="grow"><b>Ratings</b><div class="small faint">Back to 1200 in every category, with the rating history cleared.</div></div>
+          <button class="btn btn-danger" data-act="reset-ratings">Reset all ratings</button></div>` : ''}
+      </div>` : ''}
+
+      ${u.can.remove ? html`<div class="card danger-zone">
+        <h3>Delete account</h3>
+        <p class="small muted">Cancels their games, gives opponents their rating back, and removes the account for good. Their old games stay, shown as “(deleted)”. This cannot be undone.</p>
+        <form class="row" data-form="delete">
+          <input class="input grow" name="confirm" placeholder="Type ${u.username} to confirm" autocomplete="off">
+          <button class="btn btn-danger">Delete ${u.username}</button></form>
+      </div>` : ''}
 
       <div class="card card-flush">
         <div class="card-head"><h3>Reports about ${u.username}</h3></div>
@@ -264,6 +310,50 @@ export default async function modView(root, { query }) {
       const role = e.target.role.value;
       act(() => post(`/api/admin/users/${enc}/role`, { role }), `${u.username} is now a ${ROLE_NAMES[role].toLowerCase()}.`);
     });
+    box.querySelector('[data-act="mute"]')?.addEventListener('click', () => act(
+      () => post(`/api/mod/users/${enc}/mute`, { muted: !u.muted }), u.muted ? `${u.username} can chat again.` : `${u.username} is muted.`));
+    box.querySelector('[data-act="signout"]')?.addEventListener('click', () => act(
+      () => post(`/api/admin/users/${enc}/signout`), `${u.username} is signed out everywhere.`));
+    box.querySelector('[data-act="password"]')?.addEventListener('click', async () => {
+      if (!(await confirmDialog(`Reset ${u.username}'s password?`, 'Their current password stops working and they are signed out. You will see a temporary password once.', 'Reset password'))) return;
+      try {
+        const { password } = await post(`/api/admin/users/${enc}/password`);
+        const box2 = el(html`<div><h2>Temporary password</h2>
+          <p class="muted small">Give this to ${u.username} privately. It will not be shown again. They can change it in Settings.</p>
+          <div class="row"><code class="temp-pw grow">${password}</code><button class="btn" data-copy>Copy</button></div></div>`);
+        modal(box2);
+        box2.querySelector('[data-copy]').onclick = () => copyText(password);
+        showDetail(u.username);
+      } catch (err) { toast(err.message, 'error'); }
+    });
+    box.querySelector('[data-form="rename"]')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const username = e.target.username.value.trim();
+      if (username === u.username) return;
+      try {
+        await post(`/api/admin/users/${enc}/rename`, { username });
+        toast(`${u.username} is now ${username}.`, 'good');
+        history.replaceState(null, '', `/mod?user=${encodeURIComponent(username)}`);
+        showDetail(username);
+      } catch (err) { toast(err.message, 'error'); }
+    });
+    box.querySelector('[data-form="bio"]')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      act(() => post(`/api/admin/users/${enc}/bio`, { bio: e.target.bio.value }), 'Bio saved.');
+    });
+    box.querySelector('[data-act="reset-ratings"]')?.addEventListener('click', async () => {
+      if (!(await confirmDialog(`Reset ${u.username}'s ratings?`, 'Every rating goes back to 1200 and the rating history is cleared. Their games are kept.', 'Reset ratings'))) return;
+      act(() => post(`/api/admin/users/${enc}/reset-ratings`), `${u.username}'s ratings are reset.`);
+    });
+    box.querySelector('[data-form="delete"]')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await post(`/api/owner/users/${enc}/delete`, { confirm: e.target.confirm.value.trim() });
+        toast(`${u.username} was deleted.`, 'good');
+        history.replaceState(null, '', '/mod');
+        showUsers('');
+      } catch (err) { toast(err.message, 'error'); }
+    });
     box.querySelector('[data-act="assist"]')?.addEventListener('click', () => act(
       () => post(`/api/owner/users/${enc}/assist`, { enabled: !u.assist }),
       `Engine assist ${u.assist ? 'off' : 'on'} for ${u.username}.`));
@@ -308,6 +398,14 @@ export default async function modView(root, { query }) {
       case 'dismiss report': return html`<span class="act">dismissed a report about</span>${d.note ? html` <span class="small muted">“${d.note}”</span>` : ''}`;
       case 'set rating': return html`<span class="act">set ${CATEGORY_NAMES[d.category] || d.category} rating</span> <span class="small muted num">${d.from} → ${d.to} for</span>`;
       case 'set role': return html`<span class="act">changed role</span> <span class="small muted">${ROLE_NAMES[d.from]} → ${ROLE_NAMES[d.to]} for</span>`;
+      case 'mute': return html`<span class="act">muted</span>`;
+      case 'unmute': return html`<span class="act">unmuted</span>`;
+      case 'sign out': return html`<span class="act">signed out everywhere:</span>`;
+      case 'reset password': return html`<span class="act">reset the password of</span>`;
+      case 'rename': return html`<span class="act">renamed</span> <span class="small muted">${d.from} → ${d.to}:</span>`;
+      case 'edit bio': return html`<span class="act">edited the bio of</span>`;
+      case 'reset ratings': return html`<span class="act act-bad">reset all ratings of</span>`;
+      case 'delete account': return html`<span class="act act-bad">deleted the account</span>`;
       case 'assist': return html`<span class="act">${d.enabled ? 'turned on' : 'turned off'} engine assist for</span>`;
       default: return a.action;
     }

@@ -42,6 +42,15 @@ function connectEvents() {
       store.emit('paired');
       navigate(`/game/${gameId}`);
     },
+    signedout: async () => {
+      closeEvents?.();
+      closeEvents = null;
+      eventsUser = null;
+      document.querySelectorAll('.modal-back').forEach((m) => m.remove());
+      await refreshMe().catch(() => {});
+      toast('You were signed out by the site staff.', 'error');
+      navigate('/');
+    },
     banned: async () => {
       closeEvents?.();
       closeEvents = null;

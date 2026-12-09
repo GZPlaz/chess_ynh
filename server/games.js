@@ -109,7 +109,7 @@ export class GameManager {
   }
 
   // A finished game against a computer, played in the browser.
-  recordBotGame(user, { botId, color, moves, result, reason, initialMs = 0, incrementMs = 0 }) {
+  recordBotGame(user, { botId, color, moves, result, reason, initialMs = 0, incrementMs = 0, rated = false, hints = 0, takebacks = 0 }) {
     const bot = getBot(botId);
     if (!bot) throw new HttpError(400, 'Unknown bot');
     if (color !== 'w' && color !== 'b') throw new HttpError(400, 'Bad color');
@@ -132,13 +132,29 @@ export class GameManager {
     const id = randomId(8);
     const im = Number.isInteger(initialMs) && initialMs >= 0 && initialMs <= 3 * 3600000 ? initialMs : 0;
     const inc = Number.isInteger(incrementMs) && incrementMs >= 0 && incrementMs <= 180000 ? incrementMs : 0;
-    this.db.prepare(`
-      INSERT INTO games (id, white_id, black_id, bot_id, initial_ms, increment_ms, rated, category, moves, status,
-                         result, reason, white_rating, black_rating, created_at, ended_at)
-      VALUES (?, ?, ?, ?, ?, ?, 0, 'computer', ?, 'ended', ?, ?, ?, ?, ?, ?)
-    `).run(id, color === 'w' ? user.id : null, color === 'b' ? user.id : null, bot.id, im, inc,
-      moves.join(' '), result, reason, color === 'w' ? null : bot.rating, color === 'b' ? null : bot.rating, now, now);
-    return id;
+    // Rated against the bot's fixed rating, in the separate 'computer' rating.
+    // Hints, takebacks and very short games make it casual, and so does a
+    // flood of games: at most one rated bot game per minute.
+    const recent = this.db.prepare(`SELECT 1 FROM games WHERE bot_id IS NOT NULL AND rated = 1 AND ended_at > ?
+      AND (white_id = ? OR black_id = ?)`).get(now - 60000, user.id, user.id);
+    const isRated = rated === true && hints === 0 && takebacks === 0 && moves.length >= 6 && !recent;
+    const mine = getRating(this.db, user.id, 'computer');
+    let diff = null;
+    transaction(this.db, () => {
+      if (isRated) {
+        const s = result === '1/2-1/2' ? 0.5 : (result === '1-0') === (color === 'w') ? 1 : 0;
+        diff = eloChange(mine.rating, mine.games, bot.rating, s);
+        setRating(this.db, user.id, 'computer', Math.max(100, mine.rating + diff), id, now);
+      }
+      const w = color === 'w', ur = isRated ? mine.rating : null;
+      this.db.prepare(`
+        INSERT INTO games (id, white_id, black_id, bot_id, initial_ms, increment_ms, rated, category, moves, status,
+                           result, reason, white_rating, black_rating, white_diff, black_diff, created_at, ended_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'computer', ?, 'ended', ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(id, w ? user.id : null, w ? null : user.id, bot.id, im, inc, isRated ? 1 : 0,
+        moves.join(' '), result, reason, w ? ur : bot.rating, w ? bot.rating : ur, w ? diff : null, w ? null : diff, now, now);
+    });
+    return { id, rated: isRated, ratingDiff: diff, rating: isRated ? Math.max(100, mine.rating + diff) : null };
   }
 
   // -------------------------------------------------------------- state
@@ -416,6 +432,14 @@ export class GameManager {
       if (this.live.get(g.id) === g && g.status !== 'active') this.live.delete(g.id);
     }, KEEP_ENDED_MS);
     t.unref?.();
+  }
+
+  // Keeps names in games held in memory in step with a renamed account.
+  renameUser(userId, username) {
+    for (const g of this.live.values()) {
+      if (g.white?.id === userId) g.white.username = username;
+      if (g.black?.id === userId) g.black.username = username;
+    }
   }
 
   // A banned player's games are cancelled. The database rows and the rating

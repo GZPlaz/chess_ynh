@@ -9,7 +9,7 @@ import { Board } from '../board.js';
 import { PlayerBar, MoveList, navButtons, gameShell, frameOf } from '../components.js';
 import { StockfishClient } from '../stockfish.js';
 import { sound } from '../sound.js';
-import { winPct, runReview as startReviewJob, cachedReview, graphSvg, summaryTable, betterMove } from '../review.js';
+import { winPct, runReview as startReviewJob, cachedReview, graphSvg, summaryTable, betterMove, LABELS } from '../review.js';
 
 export default async function analysis(root, { query }) {
   let startFen = START_FEN;
@@ -225,9 +225,18 @@ export default async function analysis(root, { query }) {
     const t = review.tags[ply];
     if (!t) return;
     const better = betterMove(frames[ply - 1].fen, review.best[ply - 1]);
-    const label = { blunder: 'a blunder', mistake: 'a mistake', inaccuracy: 'an inaccuracy' }[t.kind];
-    noteSlot.innerHTML = String(html`<div class="engine-line small" style="min-height:0">
-      <b class="${t.cls}">${chess.sanHistory[ply - 1]}${t.text}</b> is ${label}.${better ? html` Better was <b>${better}</b>.` : ''}</div>`);
+    const played = html`<b class="${t.cls}">${chess.sanHistory[ply - 1]}${t.text}</b>`;
+    const why = {
+      brilliant: 'It gives up material, and the engine agrees it works.',
+      great: 'It was the only move that kept the position, or the one that punished the last error.',
+      best: 'It is the engine\'s first choice.',
+      excellent: 'It is almost as good as the engine\'s first choice.',
+      miss: 'Your opponent had just slipped, and this lets them off.',
+    }[t.kind];
+    const showBetter = better && !['brilliant', 'great', 'best'].includes(t.kind);
+    noteSlot.innerHTML = String(html`<div class="engine-line small move-note" style="min-height:0">
+      <span class="kind-badge ${t.cls}">${LABELS[t.kind].name}</span>
+      ${played} is ${LABELS[t.kind].phrase}.${why ? html` ${why}` : ''}${showBetter ? html` ${t.kind === 'miss' ? 'The punishment was' : 'Better was'} <b>${better}</b>.` : ''}</div>`);
   }
 
   async function runReview() {

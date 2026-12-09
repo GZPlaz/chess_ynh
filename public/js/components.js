@@ -91,7 +91,7 @@ export class MoveList {
     const cell = (ply) => {
       const san = sans[ply - 1];
       const t = tags[ply];
-      return `<span class="mv${ply === cur ? ' cur' : ''}" data-ply="${ply}">${escapeHtml(san)}${t ? `<span class="tag ${t.cls}">${t.text}</span>` : ''}</span>`;
+      return `<span class="mv${ply === cur ? ' cur' : ''}" data-ply="${ply}">${escapeHtml(san)}${t?.text ? `<span class="tag ${t.cls}">${t.text}</span>` : ''}</span>`;
     };
     if (startBlack) {
       out.push(`<span class="mn">${num}.</span><span class="mv">…</span>${cell(1)}`);

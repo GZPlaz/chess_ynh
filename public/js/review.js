@@ -11,7 +11,7 @@ import { StockfishClient } from './stockfish.js';
 export const winPct = (cp) => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
 export const toCp = (s) => (Math.abs(s) > MATE - 200 ? (s > 0 ? 10000 : -10000) : Math.max(-3000, Math.min(3000, s)));
 
-const CACHE_KEY = 'rk.reviews.v2'; // v2: reviewed by Stockfish
+const CACHE_KEY = 'rk.reviews.v3'; // v3: Stockfish with the second-best line
 const CACHE_MAX = 40;
 
 function cacheKey(startFen, moves) { return `${startFen}|${moves.join(' ')}`; }
@@ -23,50 +23,118 @@ function readCache() {
 export function cachedReview(startFen, moves) {
   const key = cacheKey(startFen, moves);
   const hit = readCache().find((e) => e.k === key);
-  return hit ? summarize(startFen, moves, hit.e, hit.b) : null;
+  return hit ? summarize(startFen, moves, hit.e, hit.b, hit.s) : null;
 }
 
-function storeReview(startFen, moves, evals, best) {
+function storeReview(startFen, moves, evals, best, second) {
   const key = cacheKey(startFen, moves);
   const list = readCache().filter((e) => e.k !== key);
-  list.unshift({ k: key, e: evals, b: best });
+  list.unshift({ k: key, e: evals, b: best, s: second });
   try { localStorage.setItem(CACHE_KEY, JSON.stringify(list.slice(0, CACHE_MAX))); }
   catch { localStorage.removeItem(CACHE_KEY); } // quota: start over rather than fail
 }
 
+// Every move gets one of these, from best to worst. `text` is the mark shown
+// in the move list; the quiet kinds have none, so the list stays readable.
 export const LABELS = {
-  best: { text: '★', name: 'Best', cls: 'tag-best' },
-  inaccuracy: { text: '?!', name: 'Inaccuracies', cls: 'tag-inaccuracy' },
-  mistake: { text: '?', name: 'Mistakes', cls: 'tag-mistake' },
-  blunder: { text: '??', name: 'Blunders', cls: 'tag-blunder' },
+  brilliant: { text: '!!', name: 'Brilliant', cls: 'tag-brilliant', phrase: 'brilliant' },
+  great: { text: '!', name: 'Great', cls: 'tag-great', phrase: 'a great move' },
+  best: { text: '', name: 'Best', cls: 'tag-best', phrase: 'the best move' },
+  excellent: { text: '', name: 'Excellent', cls: 'tag-excellent', phrase: 'excellent' },
+  good: { text: '', name: 'Good', cls: 'tag-good', phrase: 'good' },
+  inaccuracy: { text: '?!', name: 'Inaccuracy', cls: 'tag-inaccuracy', phrase: 'an inaccuracy' },
+  mistake: { text: '?', name: 'Mistake', cls: 'tag-mistake', phrase: 'a mistake' },
+  miss: { text: '×', name: 'Miss', cls: 'tag-miss', phrase: 'a missed chance' },
+  blunder: { text: '??', name: 'Blunder', cls: 'tag-blunder', phrase: 'a blunder' },
 };
+export const KINDS = Object.keys(LABELS);
 
-// evals: score per position (white's view), best: engine move per position.
-export function summarize(startFen, moves, evals, best) {
+// ------------------------------------------------------------ sacrifices
+
+// Material from the side to move's point of view after the best sequence of
+// captures (each side may stop capturing whenever it likes).
+function captureSearch(pos, depth, alpha, beta) {
+  const stand = (pos.turnColor() === 'w' ? 1 : -1) * pos.material().diff;
+  if (depth === 0 || stand >= beta) return stand;
+  if (stand > alpha) alpha = stand;
+  const us = pos.turn;
+  for (const m of pos.generate([], true)) {
+    pos.makeMove(m);
+    if (pos.inCheck(us)) { pos.undoMove(); continue; }
+    const v = -captureSearch(pos, depth - 1, -beta, -alpha);
+    pos.undoMove();
+    if (v >= beta) return v;
+    if (v > alpha) alpha = v;
+  }
+  return alpha;
+}
+
+// True if the move gives up at least two pawns' worth of material that the
+// opponent can simply take, even after the recaptures.
+function isSacrifice(pos, uci) {
+  const m = pos.parseMove(uci);
+  if (m === null) return false;
+  const before = (pos.turnColor() === 'w' ? 1 : -1) * pos.material().diff;
+  pos.makeMove(m);
+  const after = -captureSearch(pos, 4, -Infinity, Infinity);
+  pos.undoMove();
+  return before - after >= 2;
+}
+
+// ---------------------------------------------------------- classification
+
+// Thresholds are in winning chances (0 to 100) for the side that moved.
+const BLUNDER = 30, MISTAKE = 20, INACCURACY = 10, EXCELLENT = 2;
+const ONLY_MOVE_GAP = 15; // the next best move is this much worse: the move was "great"
+const PUNISH = 15;        // the opponent's last move lost this much: there was something to find
+
+function classify({ drop, isBest, sacrifice, onlyMove, wpBefore, wpAfter, oppDrop }) {
+  if (drop >= BLUNDER) return 'blunder';
+  if (drop >= INACCURACY && oppDrop >= PUNISH) return 'miss';
+  if (drop >= MISTAKE) return 'mistake';
+  if (drop >= INACCURACY) return 'inaccuracy';
+  const nearBest = isBest || drop < EXCELLENT;
+  // Brilliant: a real sacrifice that is also (nearly) the best move and leaves
+  // you fine, in a position that was not already won anyway, unless the
+  // sacrifice was the only way to win.
+  if (nearBest && sacrifice && wpAfter >= 50 && (wpBefore < 95 || onlyMove)) return 'brilliant';
+  // Great: the only good move, when it mattered; or finding the punishment
+  // for the opponent's error.
+  if (isBest && wpBefore > 5 && wpBefore < 98 && (onlyMove || oppDrop >= PUNISH)) return 'great';
+  if (isBest) return 'best';
+  if (drop < EXCELLENT) return 'excellent';
+  return 'good';
+}
+
+// evals: score per position (White's view). best: engine move per position.
+// second: score of the engine's second choice per position (White's view),
+// or null where there was none or the engine could not give one.
+export function summarize(startFen, moves, evals, best, second = []) {
   const tags = {};
   const accs = { w: [], b: [] };
-  const counts = {
-    w: { best: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
-    b: { best: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
-  };
-  const firstWhite = startFen.split(' ')[1] === 'w';
+  const zero = () => Object.fromEntries(KINDS.map((k) => [k, 0]));
+  const counts = { w: zero(), b: zero() };
+  const pos = new Chess(startFen);
+  let lastDrop = 0;
   for (let i = 0; i < moves.length; i++) {
-    const mover = (i % 2 === 0) === firstWhite ? 'w' : 'b';
+    const mover = pos.turnColor();
     const sign = mover === 'w' ? 1 : -1;
-    const drop = Math.max(0, winPct(sign * toCp(evals[i])) - winPct(sign * toCp(evals[i + 1])));
+    const wpBefore = winPct(sign * toCp(evals[i]));
+    const wpAfter = winPct(sign * toCp(evals[i + 1]));
+    const drop = Math.max(0, wpBefore - wpAfter);
     accs[mover].push(Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * drop) - 3.1669)));
-    let kind = null;
-    if (moves[i] === best[i]) kind = 'best';
-    else if (drop >= 30) kind = 'blunder';
-    else if (drop >= 20) kind = 'mistake';
-    else if (drop >= 10) kind = 'inaccuracy';
-    if (!kind) continue;
+    const isBest = moves[i] === best[i];
+    const s2 = second?.[i];
+    const onlyMove = s2 != null && wpBefore - winPct(sign * toCp(s2)) >= ONLY_MOVE_GAP;
+    const sacrifice = drop < INACCURACY && isSacrifice(pos, moves[i]);
+    const kind = classify({ drop, isBest, sacrifice, onlyMove, wpBefore, wpAfter, oppDrop: i > 0 ? lastDrop : 0 });
     counts[mover][kind]++;
-    // Only errors get a mark in the move list; "best" would be noise there.
-    if (kind !== 'best') tags[i + 1] = { kind, cls: LABELS[kind].cls, text: LABELS[kind].text };
+    tags[i + 1] = { kind, cls: LABELS[kind].cls, text: LABELS[kind].text };
+    lastDrop = drop;
+    pos.move(moves[i]);
   }
   const avg = (a) => (a.length ? (a.reduce((x, y) => x + y, 0) / a.length).toFixed(1) : '–');
-  return { evals, best, tags, counts, acc: { w: avg(accs.w), b: avg(accs.b) } };
+  return { evals, best, second, tags, counts, acc: { w: avg(accs.w), b: avg(accs.b) } };
 }
 
 // Starts (or returns from cache) a review. onProgress(done, total).
@@ -82,8 +150,8 @@ export function runReview({ startFen = START_FEN, moves, onProgress }) {
     .then((res) => {
       engine.destroy();
       if (!res) return null;
-      storeReview(startFen, moves, res.evals, res.best);
-      return summarize(startFen, moves, res.evals, res.best);
+      storeReview(startFen, moves, res.evals, res.best, res.second);
+      return summarize(startFen, moves, res.evals, res.best, res.second);
     });
   return { promise, cancel: () => engine.destroy() };
 }
@@ -102,9 +170,9 @@ export function summaryTable(r, names) {
   return html`<div class="acc">
     <span></span><span class="label">${names.w}</span><span class="label">${names.b}</span>
     <span class="muted">Accuracy</span><span class="big num">${r.acc.w}</span><span class="big num">${r.acc.b}</span>
-    ${['best', 'inaccuracy', 'mistake', 'blunder'].map((k) => html`
-      <span class="${LABELS[k].cls}">${LABELS[k].name} ${LABELS[k].text}</span>
-      <span class="num">${r.counts.w[k]}</span><span class="num">${r.counts.b[k]}</span>`)}
+    ${KINDS.map((k) => html`
+      <span class="${LABELS[k].cls}"><span class="kind-dot"></span>${LABELS[k].name}</span>
+      <span class="num ${r.counts.w[k] ? LABELS[k].cls : 'faint'}">${r.counts.w[k]}</span><span class="num ${r.counts.b[k] ? LABELS[k].cls : 'faint'}">${r.counts.b[k]}</span>`)}
   </div>`;
 }
 
@@ -113,10 +181,14 @@ export function verdict(r, you) {
   if (!you) return null;
   const c = r.counts[you];
   const parts = [];
+  if (c.brilliant) parts.push(`${c.brilliant} brilliant move${c.brilliant > 1 ? 's' : ''}`);
   if (c.blunder) parts.push(`${c.blunder} blunder${c.blunder > 1 ? 's' : ''}`);
+  if (c.miss) parts.push(`${c.miss} missed chance${c.miss > 1 ? 's' : ''}`);
   if (c.mistake) parts.push(`${c.mistake} mistake${c.mistake > 1 ? 's' : ''}`);
   if (c.inaccuracy) parts.push(`${c.inaccuracy} inaccurac${c.inaccuracy > 1 ? 'ies' : 'y'}`);
-  return parts.length ? parts.join(', ') : 'No real errors. Clean game.';
+  const errors = c.blunder + c.mistake + c.inaccuracy + c.miss;
+  if (!errors) parts.push(parts.length ? 'and no real errors' : 'No real errors. Clean game.');
+  return parts.join(', ');
 }
 
 // The review card shown on game pages once a game is over. It also mirrors

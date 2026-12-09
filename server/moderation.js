@@ -7,8 +7,10 @@
 import { HttpError } from './util.js';
 import { CATEGORIES } from './util.js';
 import { transaction } from './db.js';
+import crypto from 'node:crypto';
 import { getRating, getRatings } from './ratings.js';
-import { rank } from './auth.js';
+import { rank, hashPassword, validateUsername } from './auth.js';
+import { START_RATING } from './util.js';
 
 export const REPORT_REASONS = {
   cheating: 'Cheating / engine use',
@@ -20,14 +22,14 @@ export const REPORT_REASONS = {
 };
 
 export class Moderation {
-  constructor(db, games, lobby, { onBanned = () => {} } = {}) {
-    Object.assign(this, { db, games, lobby, onBanned });
+  constructor(db, games, lobby, { onBanned = () => {}, onSignedOut = () => {} } = {}) {
+    Object.assign(this, { db, games, lobby, onBanned, onSignedOut });
   }
 
   // ---------------------------------------------------------------- helpers
 
   userByName(name) {
-    const row = this.db.prepare('SELECT id, username, role, banned_at, ban_reason, assist, created_at FROM users WHERE username = ?').get(String(name));
+    const row = this.db.prepare('SELECT id, username, bio, role, banned_at, ban_reason, assist, muted, created_at FROM users WHERE username = ?').get(String(name));
     if (!row) throw new HttpError(404, 'No player by that name.');
     return row;
   }
@@ -131,6 +133,9 @@ export class Moderation {
     const totals = this.db.prepare(`SELECT COUNT(*) AS n FROM games WHERE (white_id = ? OR black_id = ?) AND status = 'ended' AND bot_id IS NULL`).get(u.id, u.id).n;
     const above = rank(actor.role) > rank(u.role);
     const isSelf = actor.id === u.id;
+    const isAdmin = rank(actor.role) >= rank('admin');
+    const sessions = this.db.prepare('SELECT COUNT(*) AS n, MAX(created_at) AS last FROM sessions WHERE user_id = ? AND expires_at > ?')
+      .get(u.id, Date.now());
     return {
       username: u.username,
       role: u.role,
@@ -142,6 +147,10 @@ export class Moderation {
       gamesPlayed: totals,
       games,
       reports,
+      bio: u.bio,
+      muted: !!u.muted,
+      sessions: sessions.n,
+      lastLogin: sessions.last,
       // Engine assist is the owner's business; admins see it so they do not ban by mistake.
       assist: rank(actor.role) >= rank('admin') ? !!u.assist : undefined,
       can: {
@@ -151,6 +160,9 @@ export class Moderation {
         role: rank(actor.role) >= rank('admin') && above,
         roles: actor.role === 'owner' ? ['user', 'mod', 'admin'] : rank(actor.role) >= rank('admin') ? ['user', 'mod'] : [],
         assist: actor.role === 'owner',
+        mute: above,
+        account: isAdmin && above, // rename, password reset, sign-out, bio, rating reset
+        remove: actor.role === 'owner' && above,
       },
     };
   }
@@ -245,6 +257,89 @@ export class Moderation {
     this.log(actor, 'assist', target, { enabled: !!enabled });
   }
 
+  // ------------------------------------------------------ account controls
+
+  setMuted(actor, name, muted) {
+    this.require(actor, 'mod');
+    const target = this.userByName(name);
+    this.outranks(actor, target);
+    this.db.prepare('UPDATE users SET muted = ? WHERE id = ?').run(muted ? 1 : 0, target.id);
+    this.log(actor, muted ? 'mute' : 'unmute', target);
+  }
+
+  // Admins and up, on accounts ranked below them.
+  accountTarget(actor, name) {
+    this.require(actor, 'admin');
+    const target = this.userByName(name);
+    this.outranks(actor, target);
+    return target;
+  }
+
+  signOutEverywhere(actor, name) {
+    const target = this.accountTarget(actor, name);
+    this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(target.id);
+    this.lobby.removeUser(target.id);
+    this.onSignedOut(target.id);
+    this.log(actor, 'sign out', target);
+  }
+
+  // Sets a random temporary password and returns it once. The player is
+  // signed out everywhere and should change it after logging in.
+  resetPassword(actor, name) {
+    const target = this.accountTarget(actor, name);
+    // No look-alike characters (0/o, 1/l/i), so it can be read out or typed.
+    const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+    const pick = () => Array.from({ length: 4 }, () => alphabet[crypto.randomInt(alphabet.length)]).join('');
+    const temp = `${pick()}-${pick()}-${pick()}`;
+    this.db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(temp), target.id);
+    this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(target.id);
+    this.onSignedOut(target.id);
+    this.log(actor, 'reset password', target);
+    return temp;
+  }
+
+  rename(actor, name, newName) {
+    const target = this.accountTarget(actor, name);
+    validateUsername(newName);
+    const taken = this.db.prepare('SELECT id FROM users WHERE username = ?').get(newName);
+    if (taken && taken.id !== target.id) throw new HttpError(409, 'That username is taken.');
+    this.db.prepare('UPDATE users SET username = ? WHERE id = ?').run(newName, target.id);
+    this.games.renameUser(target.id, newName);
+    this.lobby.removeUser(target.id);
+    this.log(actor, 'rename', target, { from: target.username, to: newName });
+    return newName;
+  }
+
+  setBio(actor, name, bio) {
+    const target = this.accountTarget(actor, name);
+    const clean = typeof bio === 'string' ? bio.replace(/[\u0000-\u0009\u000b-\u001f]/g, '').slice(0, 300) : '';
+    this.db.prepare('UPDATE users SET bio = ? WHERE id = ?').run(clean, target.id);
+    this.log(actor, 'edit bio', target);
+  }
+
+  // Back to a fresh start in every category, history included.
+  resetRatings(actor, name) {
+    const target = this.accountTarget(actor, name);
+    transaction(this.db, () => {
+      this.db.prepare('DELETE FROM ratings WHERE user_id = ?').run(target.id);
+      this.db.prepare('DELETE FROM rating_history WHERE user_id = ?').run(target.id);
+      this.log(actor, 'reset ratings', target, { to: START_RATING });
+    });
+  }
+
+  // Owner only. Cancels the player's games and refunds opponents first (as a
+  // ban does), then removes the account. Their games stay, shown as "(deleted)".
+  deleteAccount(actor, name, confirm) {
+    if (actor?.role !== 'owner') throw new HttpError(403, 'Only the owner can do that.');
+    const target = this.userByName(name);
+    this.outranks(actor, target);
+    if (confirm !== target.username) throw new HttpError(400, 'Type the username exactly to confirm.');
+    if (!target.banned_at) this.ban(actor, target.username, 'Account deleted');
+    this.log(actor, 'delete account', null, { username: target.username });
+    this.db.prepare('DELETE FROM users WHERE id = ?').run(target.id);
+    this.games.userCache?.delete?.(target.id);
+  }
+
   auditLog(actor) {
     this.require(actor, 'mod');
     const hide = actor.role === 'owner' ? '' : "WHERE a.action != 'assist'";
@@ -252,6 +347,9 @@ export class Moderation {
       SELECT a.action, a.details, a.at, x.username AS actor, t.username AS target
       FROM audit_log a LEFT JOIN users x ON x.id = a.actor_id LEFT JOIN users t ON t.id = a.target_id
       ${hide} ORDER BY a.id DESC LIMIT 200`).all()
-      .map((r) => ({ action: r.action, details: JSON.parse(r.details || '{}'), at: r.at, actor: r.actor, target: r.target }));
+      .map((r) => {
+        const details = JSON.parse(r.details || '{}');
+        return { action: r.action, details, at: r.at, actor: r.actor, target: r.target ?? details.username ?? null };
+      });
   }
 }

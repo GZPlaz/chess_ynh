@@ -92,7 +92,7 @@ async function dashboard(root) {
       <div class="stack">
         <div class="card">
           <div class="card-head"><h3>Your ratings</h3></div>
-          ${['bullet', 'blitz', 'rapid'].map((c) => html`
+          ${['bullet', 'blitz', 'rapid', 'computer'].map((c) => html`
             <div class="row between" style="padding:6px 0">
               <span class="row">${icon(c)} ${CATEGORY_NAMES[c]}</span>
               <span><b class="num">${me.ratings[c].rating}</b><span class="faint small num"> · ${me.ratings[c].games} games</span></span>

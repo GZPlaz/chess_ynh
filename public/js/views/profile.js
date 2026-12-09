@@ -52,7 +52,7 @@ export default async function profile(root, { name }) {
     ${p.banned ? html`<div class="notice notice-bad">This account has been closed for breaking the rules. Its games were cancelled and opponents got their rating back.</div>` : ''}
     <div class="cols">
       <div class="stack">
-        <div class="ratings">${['bullet', 'blitz', 'rapid'].map((c) => html`
+        <div class="ratings">${['bullet', 'blitz', 'rapid', 'computer'].map((c) => html`
           <button class="rcard" data-cat="${c}" style="text-align:left;cursor:pointer">
             <div class="label">${icon(c, 14)} ${CATEGORY_NAMES[c]}</div>
             <div class="rnum num">${p.ratings[c].rating}${p.ratings[c].games < 10 ? html`<span class="faint" title="Provisional">?</span>` : ''}</div>

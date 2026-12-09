@@ -69,7 +69,7 @@ function parseInfo(line) {
       default: break;
     }
   }
-  return out.kind && out.multipv === 1 ? out : null;
+  return out.kind ? out : null;
 }
 
 export class StockfishClient {
@@ -138,19 +138,22 @@ export class StockfishClient {
     const cmd = `position fen ${fen}${moves.length ? ' moves ' + moves.join(' ') : ''}`;
     const run = this.idle.then(() => new Promise((resolve) => {
       if (!this.worker) { resolve(null); return; }
-      let last = null;
+      let last = null, second = null;
       let stopped = false;
       const finish = (bestmove) => {
         this.listener = null;
         this.cancelCurrent = null;
-        resolve(stopped ? null : { last, bestmove });
+        resolve(stopped ? null : { last, second, bestmove });
       };
       this.cancelCurrent = () => { stopped = true; this.worker?.postMessage('stop'); };
       this.listener = (line) => {
         if (line.startsWith('bestmove')) { finish(line.split(' ')[1]); return; }
         const info = parseInfo(line);
         if (!info) return;
-        last = { ...info, score: toScore(info.kind, info.value, whiteToMove) };
+        const scored = { ...info, score: toScore(info.kind, info.value, whiteToMove) };
+        if (info.multipv === 2) { second = scored; return; }
+        if (info.multipv !== 1) return;
+        last = scored;
         if (!stopped) onInfo?.(last);
       };
       this.worker.postMessage(cmd);
@@ -185,7 +188,9 @@ export class StockfishClient {
     if (!(await this._start())) return this._fallback().run(msg, onInfo);
     const { fen, moves, timeMs = 250 } = msg;
     const game = new Chess(fen);
-    const evals = [], best = [];
+    const evals = [], best = [], second = [], depthOf = [];
+    // Two lines per position: the gap to the second choice tells "only moves" apart.
+    this.worker.postMessage('setoption name MultiPV value 2');
     const total = moves.length + 1;
     for (let i = 0; i < total; i++) {
       if (my !== this.seq) return null;
@@ -197,11 +202,15 @@ export class StockfishClient {
         const res = await this._go(fen, moves.slice(0, i), { timeMs, depth: msg.reviewDepth }, null);
         if (!res || my !== this.seq) return null;
         score = res.last ? res.last.score : 0;
+        depthOf[i] = res.last?.depth ?? 0;
+        // The second line from the final depth only; a stale shallow one would mislead.
+        second[i] = res.second && res.last && res.second.depth >= res.last.depth - 1 ? res.second.score : null;
         if (res.bestmove && res.bestmove !== '(none)') {
           const m = game.parseMove(res.bestmove);
           bestMove = m === null ? null : game.uci(m);
         }
       }
+      second[i] ??= null;
       evals.push(score);
       best.push(bestMove);
       onInfo?.({ type: 'info', i, total, score, best: bestMove });
@@ -211,7 +220,30 @@ export class StockfishClient {
         game.makeMove(m);
       }
     }
-    return { type: 'done', evals, best };
+    // Second look: a short search can misjudge a sharp position, and one bad
+    // number is enough to call a good move a mistake. Re-search both sides of
+    // every big swing with four times the time and keep the deeper answer.
+    const wp = (cp) => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-3000, Math.min(3000, cp)))) - 1);
+    const recheck = new Set();
+    for (let i = 0; i + 1 < total; i++) {
+      if (Math.abs(wp(evals[i]) - wp(evals[i + 1])) >= 20) { recheck.add(i); recheck.add(i + 1); }
+    }
+    for (const i of [...recheck].slice(0, 24)) {
+      if (my !== this.seq) return null;
+      const pos = position(fen, moves.slice(0, i));
+      if (pos.status().over) continue;
+      const res = await this._go(fen, moves.slice(0, i), { timeMs: timeMs * 4 }, null);
+      if (!res || my !== this.seq) return null;
+      if (!res.last || res.last.depth < (depthOf[i] ?? 0)) continue;
+      evals[i] = res.last.score;
+      second[i] = res.second && res.second.depth >= res.last.depth - 1 ? res.second.score : second[i];
+      if (res.bestmove && res.bestmove !== '(none)') {
+        const m = pos.parseMove(res.bestmove);
+        if (m !== null) best[i] = pos.uci(m);
+      }
+    }
+    this.worker?.postMessage('setoption name MultiPV value 1');
+    return { type: 'done', evals, best, second };
   }
 
   destroy() {

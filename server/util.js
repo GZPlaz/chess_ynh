@@ -103,5 +103,7 @@ export function categoryFor(initialMs, incrementMs) {
   return 'rapid';
 }
 
-export const CATEGORIES = ['bullet', 'blitz', 'rapid'];
+// 'computer' is the rating for games against the bots, kept apart from the
+// ratings earned against people.
+export const CATEGORIES = ['bullet', 'blitz', 'rapid', 'computer'];
 export const START_RATING = 1200;

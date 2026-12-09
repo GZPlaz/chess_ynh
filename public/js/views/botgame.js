@@ -9,14 +9,23 @@ import { Board } from '../board.js';
 import { PlayerBar, MoveList, navButtons, showResult, describeResult, gameShell, frameOf, EngineClient } from '../components.js';
 import { sound } from '../sound.js';
 import { settings } from '../settings.js';
-import { store, navigate } from '../app.js';
+import { store, navigate, refreshMe } from '../app.js';
 import { ReviewCard } from '../review.js';
 import { EngineAssist } from '../assist.js';
 
 const KEY = 'rk.botgame';
 
+// Bot games are kept for 12 hours, on the server and in this browser.
+const BOT_GAME_TTL_MS = 12 * 3600000;
+
 export function loadBotGame() {
-  try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { return null; }
+  let g = null;
+  try { g = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { /* corrupt: start over */ }
+  if (g && !(Date.now() - (g.startedAt || 0) < BOT_GAME_TTL_MS)) {
+    localStorage.removeItem(KEY);
+    return null;
+  }
+  return g;
 }
 export function saveBotGame(g) { localStorage.setItem(KEY, JSON.stringify(g)); }
 
@@ -52,7 +61,9 @@ export default async function botGameView(root) {
   let premove = null;
   const you = g.color, botColor = you === 'w' ? 'b' : 'w';
   const me = store.me;
-  const youInfo = { username: me ? me.username : 'You', rating: null, bot: !me };
+  const youInfo = { username: me ? me.username : 'You', rating: me ? me.ratings.computer.rating : null, bot: !me };
+  // Rated (in the Computer rating) when logged in and played without help.
+  const isRated = () => !!me && !g.hints && !g.takebacks;
   const botInfo = { username: bot.name, rating: bot.rating, bot: true, botColor: bot.color };
 
   // clocks: g.clock holds time left at the start of the current turn
@@ -74,7 +85,7 @@ export default async function botGameView(root) {
     <div class="panel-head row between">
       <div>
         <div class="title">${icon('computer')} vs ${bot.name} <span class="faint num">(${bot.rating})</span></div>
-        <div class="small faint">${tcLabel(g.initialMs, g.incrementMs)} · unrated</div>
+        <div class="small faint">${tcLabel(g.initialMs, g.incrementMs)} · <span class="rated-label"></span></div>
       </div>
       <button class="btn btn-ghost btn-icon" data-a="flip" title="Flip board (f)">${icon('flip')}</button>
     </div>
@@ -190,7 +201,13 @@ export default async function botGameView(root) {
     moveList.render(chess.sanHistory, viewPly, { tags: reviewTags, empty: you === 'w' ? 'You have white. Your move.' : `${bot.name} has white.` });
   }
 
+  function renderRated() {
+    const label = shell.panel.querySelector('.rated-label');
+    if (label) label.textContent = !me ? 'log in to play rated' : isRated() ? 'rated' : 'casual (hint or undo used)';
+  }
+
   function renderAll(animate = true) {
+    renderRated();
     renderBoard(animate); renderPlayers(); renderMoves(); renderClocks(); renderStatus(); renderActions();
     updateAssist();
   }
@@ -288,11 +305,18 @@ export default async function botGameView(root) {
     topBar.say(botWon ? bot.win : youWon ? bot.lose : 'A draw. Fair enough.');
     const rv = startReview();
     let gameId = null;
+    let ratingAfter = null;
     if (store.me && !g.saved && g.moves.length >= 2) {
       try {
         const r = await post('/api/bot-games', {
           botId: bot.id, color: you, moves: g.moves, result, reason, initialMs: g.initialMs, incrementMs: g.incrementMs,
+          rated: isRated(), hints: g.hints, takebacks: g.takebacks,
         });
+        if (r.rated) {
+          youInfo.ratingDiff = r.ratingDiff;
+          ratingAfter = r.rating;
+          refreshMe().catch(() => {});
+        }
         g.saved = true;
         g.serverId = r.id;
         gameId = r.id;
@@ -307,6 +331,8 @@ export default async function botGameView(root) {
         result, reason, you,
         white: you === 'w' ? youInfo : botInfo,
         black: you === 'b' ? youInfo : botInfo,
+        ratingAfter,
+        category: 'computer',
         buttons: [
           { label: 'Play again', primary: true, onClick: playAgain },
           { label: 'Full review', onClick: () => analyze(gameId) },
@@ -328,8 +354,10 @@ export default async function botGameView(root) {
 
   async function hint() {
     if (thinking || g.over || chess.turnColor() !== you) return;
+    if (isRated() && !g.over) toast('Using a hint makes this game casual: it will not change your rating.');
     g.hints++;
     saveBotGame(g);
+    renderRated();
     statusEl.innerHTML = 'Looking for a good move…';
     const r = await engine.analyze(chess.startFen, g.moves, { timeMs: 900, depth: 12 });
     if (!r || !r.best || destroyed) return;
@@ -345,6 +373,7 @@ export default async function botGameView(root) {
     let n = chess.turnColor() === you ? 2 : 1;
     if (g.moves.length < n) n = g.moves.length;
     for (let i = 0; i < n; i++) { chess.undo(); frames.pop(); g.moves.pop(); }
+    if (isRated()) toast('Taking back a move makes this game casual: it will not change your rating.');
     g.takebacks++;
     turnStart = performance.now();
     viewPly = frames.length - 1;

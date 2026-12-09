@@ -117,6 +117,7 @@ function migrate(db) {
   add('banned_at', 'INTEGER');
   add('ban_reason', 'TEXT');
   add('assist', 'INTEGER NOT NULL DEFAULT 0');
+  add('muted', 'INTEGER NOT NULL DEFAULT 0');
 }
 
 // There is always exactly one owner: OWNER_USERNAME if given, otherwise the

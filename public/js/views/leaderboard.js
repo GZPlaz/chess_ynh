@@ -3,10 +3,10 @@ import { html, el, icon, avatar, CATEGORY_NAMES } from '../dom.js';
 import { store } from '../app.js';
 
 export default function leaderboard(root, { query }) {
-  let cat = ['bullet', 'blitz', 'rapid'].includes(query.get('c')) ? query.get('c') : 'blitz';
+  let cat = ['bullet', 'blitz', 'rapid', 'computer'].includes(query.get('c')) ? query.get('c') : 'blitz';
   const page = el(html`<div class="page page-narrow">
     <div class="page-title"><h1>Leaderboard</h1><span class="muted">The strongest players on this server.</span></div>
-    <div class="seg" style="margin-bottom:16px">${['bullet', 'blitz', 'rapid'].map((c) => html`<button data-c="${c}">${icon(c, 15)} ${CATEGORY_NAMES[c]}</button>`)}</div>
+    <div class="seg" style="margin-bottom:16px">${['bullet', 'blitz', 'rapid', 'computer'].map((c) => html`<button data-c="${c}">${icon(c, 15)} ${CATEGORY_NAMES[c]}</button>`)}</div>
     <div class="card card-flush"><table class="table"><thead><tr><th style="width:56px">#</th><th>Player</th><th class="r">Rating</th><th class="r">Games</th><th class="r">Best</th></tr></thead><tbody></tbody></table></div>
   </div>`);
   root.append(page);

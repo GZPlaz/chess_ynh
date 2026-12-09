@@ -167,7 +167,7 @@ test('reports, bans, refunds, roles, ratings and engine assist', async () => {
     assert.equal((await blitz(bob)).rating, 1650);
     r = await carl.call('POST', '/api/admin/users/bob/rating', { category: 'blitz', rating: 99999 });
     assert.equal(r.status, 400);
-    r = await carl.call('POST', '/api/admin/users/bob/rating', { category: 'computer', rating: 1500 });
+    r = await carl.call('POST', '/api/admin/users/bob/rating', { category: 'chess960', rating: 1500 });
     assert.equal(r.status, 400);
     r = await carl.call('POST', '/api/admin/users/mia/role', { role: 'admin' });
     assert.equal(r.status, 403);
@@ -214,5 +214,83 @@ test('OWNER_USERNAME picks the owner', async () => {
   } finally {
     app.server.closeAllConnections();
     await new Promise((r) => app.server.close(r));
+  }
+});
+
+test('advanced account controls and bot game clean-up', async () => {
+  const app = await start();
+  try {
+    const owner = client(app.base), admin = client(app.base), mod = client(app.base), pat = client(app.base), quinn = client(app.base);
+    await owner.call('POST', '/api/auth/register', { username: 'olga', password: 'password0' });
+    for (const [c, n] of [[admin, 'adam'], [mod, 'moe'], [pat, 'pat'], [quinn, 'quinn']]) {
+      await c.call('POST', '/api/auth/register', { username: n, password: `password-${n}` });
+    }
+    await owner.call('POST', '/api/admin/users/adam/role', { role: 'admin' });
+    await owner.call('POST', '/api/admin/users/moe/role', { role: 'mod' });
+
+    // mute: mods may, and chat is refused
+    let r = await mod.call('POST', '/api/mod/users/pat/mute', { muted: true });
+    assert.equal(r.status, 200);
+    r = await pat.call('POST', '/api/challenges', { tc: '5+0', color: 'white', rated: false });
+    r = await quinn.call('POST', `/api/challenges/${r.body.challenge.code}/accept`);
+    const gid = r.body.gameId;
+    r = await pat.call('POST', `/api/games/${gid}/chat`, { text: 'hi' });
+    assert.equal(r.status, 403);
+    await quinn.call('POST', `/api/games/${gid}/abort`);
+
+    // account controls are for admins
+    r = await mod.call('POST', '/api/admin/users/pat/signout');
+    assert.equal(r.status, 403);
+    r = await admin.call('POST', '/api/admin/users/olga/password');
+    assert.equal(r.status, 403, 'nobody touches the owner');
+
+    // password reset signs out and the temporary password works
+    r = await admin.call('POST', '/api/admin/users/pat/password');
+    const temp = r.body.password;
+    assert.match(temp, /^.{4}-.{4}-.{4}$/);
+    assert.equal((await pat.call('GET', '/api/me')).body.user, null);
+    r = await pat.call('POST', '/api/auth/login', { username: 'pat', password: 'password-pat' });
+    assert.equal(r.status, 401);
+    r = await pat.call('POST', '/api/auth/login', { username: 'pat', password: temp });
+    assert.equal(r.status, 200);
+
+    // rename, bio, sign out
+    r = await admin.call('POST', '/api/admin/users/pat/rename', { username: 'quinn' });
+    assert.equal(r.status, 409);
+    r = await admin.call('POST', '/api/admin/users/pat/rename', { username: 'patricia' });
+    assert.equal(r.status, 200);
+    assert.equal((await pat.call('GET', '/api/me')).body.user.username, 'patricia');
+    await admin.call('POST', '/api/admin/users/patricia/bio', { bio: '' });
+    r = await admin.call('POST', '/api/admin/users/patricia/signout');
+    assert.equal((await pat.call('GET', '/api/me')).body.user, null);
+
+    // rating reset
+    await admin.call('POST', '/api/admin/users/quinn/rating', { category: 'blitz', rating: 1900 });
+    r = await admin.call('POST', '/api/admin/users/quinn/reset-ratings');
+    assert.equal(r.status, 200);
+    assert.equal((await quinn.call('GET', '/api/me')).body.user.ratings.blitz.rating, 1200);
+
+    // delete: owner only, with typed confirmation
+    r = await admin.call('POST', '/api/owner/users/quinn/delete', { confirm: 'quinn' });
+    assert.equal(r.status, 403);
+    r = await owner.call('POST', '/api/owner/users/quinn/delete', { confirm: 'quin' });
+    assert.equal(r.status, 400);
+    r = await owner.call('POST', '/api/owner/users/quinn/delete', { confirm: 'quinn' });
+    assert.equal(r.status, 200);
+    r = await owner.call('GET', '/api/users/quinn');
+    assert.equal(r.status, 404);
+    const log = (await owner.call('GET', '/api/mod/audit')).body.entries;
+    assert.ok(log.some((e) => e.action === 'delete account' && e.target === 'quinn'));
+
+    // bot games are swept after 12 hours; the rating they earned stays
+    await admin.call('POST', '/api/bot-games', { botId: 'felix', color: 'w', moves: ['e2e4', 'e7e5', 'f1c4', 'b8c6', 'd1h5', 'g8f6', 'h5f7'], result: '1-0', reason: 'checkmate', rated: true });
+    const before = (await admin.call('GET', '/api/me')).body.user.ratings.computer;
+    app.db.prepare('UPDATE games SET created_at = created_at - 13 * 3600000 WHERE bot_id IS NOT NULL').run();
+    app.sweep();
+    r = await admin.call('GET', '/api/users/adam/games?type=computer');
+    assert.equal(r.body.games.length, 0);
+    assert.deepEqual((await admin.call('GET', '/api/me')).body.user.ratings.computer, before);
+  } finally {
+    await app.stop();
   }
 });
