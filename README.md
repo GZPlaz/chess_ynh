@@ -1,67 +1,65 @@
-# Numeria for YunoHost
+# Rookery
 
-*A self-hosted math adventure RPG for kids, packaged for [YunoHost](https://yunohost.org).*
+A self-hosted chess site. Play people online for rating, play computer opponents, and review your games with a built-in engine.
 
-![Battle screen](doc/screenshots/battle.png)
+No npm dependencies, no build step, no external services: one Node process and a SQLite file.
 
-## Overview
+## Features
 
-Numeria is a turn-based fantasy adventure where every spell is cast by solving a math problem. Children create a wizard, explore five lands, befriend monsters and defeat guardians, while the game quietly adapts the questions (grades 1 to 8) to what each child needs to practise.
+- **Accounts**: sign up, log in, change password, profile with bio.
+- **Rated play**: bullet, blitz and rapid, each with its own Elo rating (start 1200; K = 40 for the first 30 games, then 20, 10 above 2400). Rating history chart on every profile.
+- **Quick pairing** by time control (1+0 up to 30+0), matching people within 500 points, plus an open seek list.
+- **Challenge links** for friends: pick time control, colour, rated or casual.
+- **Live games** with server-side clocks and increments, premoves, draw offers, resign, abort, rematch, in-game chat, PGN download, and spectating (the Watch page).
+- **Eight computer opponents** from about 250 to about 2300. Each has a different personality, and you can use hints and takebacks. Bot games run in the browser, survive a page reload, and are saved to your history when you are logged in. They work without an account.
+- **Analysis board** with a live engine, an eval bar and the best line. You can import PGN or FEN.
+- **Game review**: every move is checked by the engine and marked as an inaccuracy (?!), mistake (?) or blunder (??). The review shows the better move, an accuracy score for each player and an evaluation graph.
+- **Leaderboard** for each speed.
+- **Board settings**: six board themes, sounds, legal-move dots, coordinates, animation speed, auto-queen and resign confirmation. Arrows (right-drag) and square marks (right-click) are available on every board.
 
-See [doc/DESCRIPTION.md](doc/DESCRIPTION.md) for the full feature list and [doc/ADMIN.md](doc/ADMIN.md) for administration notes.
+## Running it
 
-| World map | Teacher dashboard |
+Needs Node.js 22.13 or newer (it uses the built-in `node:sqlite`).
+
+```bash
+npm start
+```
+
+Open <http://127.0.0.1:3000>. The database is created at `data/rookery.db`.
+
+Settings are environment variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `3000` | Port to listen on |
+| `HOST` | `127.0.0.1` | Interface to bind; use `0.0.0.0` to accept outside connections |
+| `DB_PATH` | `data/rookery.db` | SQLite database file |
+| `TRUST_PROXY` | unset | Set to `1` behind a reverse proxy, so `X-Forwarded-For`/`-Proto` are trusted (rate limits, secure cookies) |
+
+For production, put it behind a reverse proxy with HTTPS and set `TRUST_PROXY=1`. Live updates use Server-Sent Events, so turn off response buffering for `/api/` (nginx: `proxy_buffering off;`). Keep it to one process: live games and the lobby are held in memory, and active games are reloaded from the database on restart.
+
+## Tests
+
+```bash
+npm test
+```
+
+- `test/chess.test.js`: perft counts on six standard positions (move generation including castling, en passant and promotion), SAN, draws, PGN.
+- `test/engine.test.js`: the engine finds mates and wins material, and reaches a useful depth.
+- `test/api.test.js`: sign-up and login, CSRF header, pairing, a full rated game with Elo changes, rematch, draw by agreement, challenge links, abort, resign, chat, bot-game validation, path traversal.
+- `test/clock.test.js`: increments, flag fall, first-move abort, timeout against insufficient material.
+
+## How it is put together
+
+| Path | What |
 |---|---|
-| ![Map](doc/screenshots/map.png) | ![Teacher dashboard](doc/screenshots/teacher.png) |
+| `shared/chess.js` | Rules: 0x88 move generator, make/unmake, Zobrist hashing, SAN, FEN, PGN. Used by both the server and the browser. |
+| `shared/engine.js` | Alpha-beta search with iterative deepening, transposition table, quiescence, null-move pruning and late move reductions. Weaker bots add evaluation noise and occasional random moves. |
+| `shared/bots.js` | The bot roster. |
+| `server/` | HTTP server and routing (`app.js`), live games and clocks (`games.js`), pairing and challenges (`lobby.js`), Elo (`ratings.js`), sessions and passwords (`auth.js`), schema (`db.js`). |
+| `public/` | The single-page app: plain ES modules, a hand-drawn SVG piece set, synthesised sounds. The engine runs in a Web Worker. |
 
-**Shipped version:** 1.0.0~ynh1
-
-## Installation
-
-From the YunoHost admin panel (*Applications > Install > Install a custom app*), paste the URL of this repository, or from the command line:
-
-```bash
-sudo yunohost app install https://github.com/gzplaz/prodigy_ynh
-```
-
-During installation you choose:
-
-- the domain and path (default `/numeria`),
-- who can play (`visitors` by default, so children don't need a YunoHost account),
-- who can open the teacher dashboard (`admins` by default).
-
-## How it works
-
-| Part | Technology |
-|---|---|
-| Game client | Plain HTML, CSS and JavaScript modules, all art is inline SVG (no build step, no external resources) |
-| Server | `sources/server.py`, Python 3 standard library only (no `pip install`) |
-| Storage | SQLite database in the app's data directory |
-| Web server | NGINX reverse proxy, YunoHost SSO protects `/teacher` |
-
-Packaging uses YunoHost packaging v2 and helpers 2.1 (YunoHost 12 or newer).
-
-## Development
-
-Run the game locally (no YunoHost needed):
-
-```bash
-python3 sources/server.py --port 8095 --db /tmp/numeria.db --teacher-open
-```
-
-Then open <http://127.0.0.1:8095/>. The `--teacher-open` flag makes the teacher dashboard (`/teacher/`) reachable without YunoHost SSO. Never use it in production.
-
-Tests:
-
-```bash
-python3 dev/test_server.py
-```
-
-```bash
-node dev/test_math.mjs
-```
-
-`test_server.py` covers the API, sessions, validation, CSRF protection, the teacher endpoints and path traversal. `test_math.mjs` fuzzes every question generator (thousands of questions per difficulty tier) and checks that answers are correct, choices are unique and the text is clean.
+Security notes: passwords are hashed with scrypt, and session tokens are stored hashed. Cookies are `HttpOnly` and `SameSite=Lax`. Every state-changing request must carry an `X-Rookery` header, which works as CSRF protection. The server sends a strict Content-Security-Policy. All moves in live games are validated on the server.
 
 ## License
 
