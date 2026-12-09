@@ -62,17 +62,23 @@ export function userFromRequest(db, req) {
   const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
   if (!token || token.length > 100) return null;
   const row = db.prepare(`
-    SELECT u.id, u.username, u.bio, u.created_at, s.expires_at
+    SELECT u.id, u.username, u.bio, u.created_at, u.role, u.banned_at, u.assist, s.expires_at
     FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ?`).get(sha256(token));
   if (!row) return null;
-  if (row.expires_at < Date.now()) {
+  if (row.expires_at < Date.now() || row.banned_at) {
     db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));
     return null;
   }
-  return { id: row.id, username: row.username, bio: row.bio, createdAt: row.created_at, token };
+  return {
+    id: row.id, username: row.username, bio: row.bio, createdAt: row.created_at, token,
+    role: row.role, assist: !!row.assist,
+  };
 }
 
 export function destroySession(db, token) {
   if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));
 }
+
+export const ROLE_RANK = { user: 0, mod: 1, admin: 2, owner: 3 };
+export const rank = (role) => ROLE_RANK[role] ?? 0;

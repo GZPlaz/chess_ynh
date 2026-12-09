@@ -155,6 +155,7 @@ const REASONS = {
 };
 
 export function describeResult(result, reason, you) {
+  if (reason === 'player banned') return { title: 'Game cancelled', why: 'A player was banned, so ratings were restored', outcome: 'none' };
   if (result === '*') return { title: 'Game aborted', why: reason === 'aborted' ? 'No rating change.' : `${reason}. No rating change.`, outcome: 'none' };
   const winner = result === '1-0' ? 'w' : result === '0-1' ? 'b' : null;
   let title;

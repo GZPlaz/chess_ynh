@@ -15,6 +15,9 @@ No npm dependencies, no build step, no external services: one Node process and a
 - **Analysis board** with a live engine, an eval bar and the best line. You can import PGN or FEN.
 - **Game review**: every move is checked by the engine and marked as an inaccuracy (?!), mistake (?) or blunder (??). The review shows the better move, an accuracy score for each player and an evaluation graph.
 - **Leaderboard** for each speed.
+- **Reports and moderation**: players can report each other from a profile or a game. Staff work through reports, look players up and read an action log on the Moderation page (`/mod`).
+- **Bans**: banning signs the player out and blocks login. Every game they played is cancelled, including one in progress. Each opponent's rating change from those games is reversed, and the games no longer count towards their totals. Unbanning restores login only.
+- **Roles**: `mod` handles reports and bans. `admin` can also set any player's ratings and appoint mods. `owner` can also appoint admins and turn on engine assist for chosen accounts: in their live games, the engine runs in their browser on their turn and shows its top move with an arrow. Nobody can act on an account of equal or higher rank.
 - **Board settings**: six board themes, sounds, legal-move dots, coordinates, animation speed, auto-queen and resign confirmation. Arrows (right-drag) and square marks (right-click) are available on every board.
 
 ## Running it
@@ -34,6 +37,7 @@ Settings are environment variables:
 | `PORT` | `3000` | Port to listen on |
 | `HOST` | `127.0.0.1` | Interface to bind; use `0.0.0.0` to accept outside connections |
 | `DB_PATH` | `data/rookery.db` | SQLite database file |
+| `OWNER_USERNAME` | unset | Account that becomes the owner. Without it, the first account ever created is the owner |
 | `TRUST_PROXY` | unset | Set to `1` behind a reverse proxy, so `X-Forwarded-For`/`-Proto` are trusted (rate limits, secure cookies) |
 
 For production, put it behind a reverse proxy with HTTPS and set `TRUST_PROXY=1`. Live updates use Server-Sent Events, so turn off response buffering for `/api/` (nginx: `proxy_buffering off;`). Keep it to one process: live games and the lobby are held in memory, and active games are reloaded from the database on restart.
@@ -48,6 +52,7 @@ npm test
 - `test/engine.test.js`: the engine finds mates and wins material, and reaches a useful depth.
 - `test/api.test.js`: sign-up and login, CSRF header, pairing, a full rated game with Elo changes, rematch, draw by agreement, challenge links, abort, resign, chat, bot-game validation, path traversal.
 - `test/clock.test.js`: increments, flag fall, first-move abort, timeout against insufficient material.
+- `test/moderation.test.js`: reports, permissions for each role, bans with rating refunds and cancelled games, rating edits, engine assist, the audit log and owner selection.
 
 ## How it is put together
 
@@ -56,7 +61,7 @@ npm test
 | `shared/chess.js` | Rules: 0x88 move generator, make/unmake, Zobrist hashing, SAN, FEN, PGN. Used by both the server and the browser. |
 | `shared/engine.js` | Alpha-beta search with iterative deepening, transposition table, quiescence, null-move pruning and late move reductions. Weaker bots add evaluation noise and occasional random moves. |
 | `shared/bots.js` | The bot roster. |
-| `server/` | HTTP server and routing (`app.js`), live games and clocks (`games.js`), pairing and challenges (`lobby.js`), Elo (`ratings.js`), sessions and passwords (`auth.js`), schema (`db.js`). |
+| `server/` | HTTP server and routing (`app.js`), live games and clocks (`games.js`), pairing and challenges (`lobby.js`), Elo (`ratings.js`), sessions, passwords and roles (`auth.js`), reports, bans and staff tools (`moderation.js`), schema and migrations (`db.js`). |
 | `public/` | The single-page app: plain ES modules, a hand-drawn SVG piece set, synthesised sounds. The engine runs in a Web Worker. |
 
 Security notes: passwords are hashed with scrypt, and session tokens are stored hashed. Cookies are `HttpOnly` and `SameSite=Lax`. Every state-changing request must carry an `X-Rookery` header, which works as CSRF protection. The server sends a strict Content-Security-Policy. All moves in live games are validated on the server.

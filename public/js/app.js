@@ -42,6 +42,15 @@ function connectEvents() {
       store.emit('paired');
       navigate(`/game/${gameId}`);
     },
+    banned: async () => {
+      closeEvents?.();
+      closeEvents = null;
+      eventsUser = null;
+      document.querySelectorAll('.modal-back').forEach((m) => m.remove());
+      await refreshMe().catch(() => {});
+      toast('This account has been banned.', 'error');
+      navigate('/');
+    },
   });
 }
 
@@ -61,6 +70,7 @@ const routes = [
   [/^\/login$/, () => import('./views/auth.js'), { mode: 'login' }],
   [/^\/signup$/, () => import('./views/auth.js'), { mode: 'signup' }],
   [/^\/settings$/, () => import('./views/settings.js')],
+  [/^\/mod$/, () => import('./views/mod.js')],
 ];
 
 let main;
@@ -149,6 +159,9 @@ function renderNav() {
   if (active && !onThatGame) bannerEl.innerHTML = String(html`You have a game in progress. <a href="/game/${active}">Back to the board →</a>`);
 }
 
+const STAFF = ['mod', 'admin', 'owner'];
+export const isStaff = (me) => !!me && STAFF.includes(me.role);
+
 let menuEl = null;
 function toggleMenu(parent) {
   if (menuEl) { menuEl.remove(); menuEl = null; return; }
@@ -156,6 +169,7 @@ function toggleMenu(parent) {
   menuEl = el(html`<div class="menu">
     <a href="/u/${me.username}">${icon('chart')} Profile &amp; games</a>
     <a href="/settings">${icon('gear')} Settings</a>
+    ${isStaff(me) ? html`<a href="/mod">${icon('shield')} Moderation${me.openReports ? html` <span class="count">${me.openReports}</span>` : ''}</a>` : ''}
     <hr>
     <button data-logout>${icon('x')} Log out</button>
   </div>`);

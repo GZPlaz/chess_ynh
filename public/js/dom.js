@@ -140,6 +140,8 @@ const ICONS = {
   plus: '<path d="M10 4v12M4 10h12"/>',
   chat: '<path d="M3.5 4.5h13v8.5h-7.5l-3.5 3v-3h-2z"/>',
   list: '<path d="M7 5.5h10M7 10h10M7 14.5h10M3.5 5.5h.01M3.5 10h.01M3.5 14.5h.01"/>',
+  shield: '<path d="M10 2.5l6 2.2v4.6c0 3.8-2.6 6.7-6 8.2-3.4-1.5-6-4.4-6-8.2V4.7z"/>',
+  report: '<path d="M10 3L2.5 16.5h15z"/><path d="M10 8v4M10 14.2v.01"/>',
 };
 export function icon(name, size = 18) {
   return raw(`<svg class="icon" width="${size}" height="${size}" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`);

@@ -79,8 +79,60 @@ export function openDb(file) {
       at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS chat_game ON chat(game_id, id);
+
+    CREATE TABLE IF NOT EXISTS reports (
+      id INTEGER PRIMARY KEY,
+      reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      target_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      game_id TEXT,
+      reason TEXT NOT NULL,
+      details TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'open',
+      resolved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      resolution TEXT,
+      created_at INTEGER NOT NULL,
+      resolved_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS reports_status ON reports(status, created_at);
+    CREATE INDEX IF NOT EXISTS reports_target ON reports(target_id);
+
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id INTEGER PRIMARY KEY,
+      actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      action TEXT NOT NULL,
+      target_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      details TEXT NOT NULL DEFAULT '{}',
+      at INTEGER NOT NULL
+    );
   `);
+  migrate(db);
   return db;
+}
+
+// Columns added after the first release.
+function migrate(db) {
+  const cols = new Set(db.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
+  const add = (name, def) => { if (!cols.has(name)) db.exec(`ALTER TABLE users ADD COLUMN ${name} ${def}`); };
+  add('role', "TEXT NOT NULL DEFAULT 'user'");
+  add('banned_at', 'INTEGER');
+  add('ban_reason', 'TEXT');
+  add('assist', 'INTEGER NOT NULL DEFAULT 0');
+}
+
+// There is always exactly one owner: OWNER_USERNAME if given, otherwise the
+// first account ever created. Called at startup and after each sign-up.
+export function ensureOwner(db, ownerName = null) {
+  if (ownerName) {
+    const row = db.prepare('SELECT id, role FROM users WHERE username = ?').get(ownerName);
+    if (row && row.role !== 'owner') {
+      db.prepare("UPDATE users SET role = 'admin' WHERE role = 'owner'").run();
+      db.prepare("UPDATE users SET role = 'owner', banned_at = NULL WHERE id = ?").run(row.id);
+    }
+    if (row) return;
+  }
+  if (db.prepare("SELECT 1 FROM users WHERE role = 'owner'").get()) return;
+  const first = db.prepare('SELECT id FROM users ORDER BY id LIMIT 1').get();
+  if (first) db.prepare("UPDATE users SET role = 'owner' WHERE id = ?").run(first.id);
 }
 
 export function transaction(db, fn) {

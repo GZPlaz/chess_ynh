@@ -352,6 +352,7 @@ export class GameManager {
   rematch(g, user) {
     const color = this.requirePlayer(g, user);
     if (g.status === 'active') throw new HttpError(409, 'The game is still going.');
+    if (g.status === 'cancelled') throw new HttpError(409, 'This game was cancelled.');
     if (g.bot) throw new HttpError(400, 'Not a live game.');
     if (g.rematchId) return g.rematchId;
     if (!this.live.has(g.id)) throw new HttpError(409, 'This game is too old for a rematch.');
@@ -415,6 +416,28 @@ export class GameManager {
       if (this.live.get(g.id) === g && g.status !== 'active') this.live.delete(g.id);
     }, KEEP_ENDED_MS);
     t.unref?.();
+  }
+
+  // A banned player's games are cancelled. The database rows and the rating
+  // refunds are handled by the moderation code; this updates games held in
+  // memory so players and spectators see the change straight away.
+  cancelForBan(userId) {
+    const now = this.now();
+    for (const g of this.live.values()) {
+      if (g.white?.id !== userId && g.black?.id !== userId) continue;
+      if (g.status !== 'active' && g.status !== 'ended') continue;
+      clearTimeout(g.timer);
+      g.timer = null;
+      const wasActive = g.status === 'active';
+      g.status = 'cancelled';
+      g.reason = 'player banned';
+      if (wasActive) g.result = '*';
+      g.endedAt ??= now;
+      g.drawOffer = null;
+      g.rematchOffer = null;
+      this.broadcast(g);
+      if (wasActive) this.onGameEvent('ended', g);
+    }
   }
 
   // ------------------------------------------------------------ streaming

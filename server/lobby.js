@@ -141,6 +141,11 @@ export class Lobby {
     if (c && c.userId === user.id) this.challenges.delete(code);
   }
 
+  removeUser(userId) {
+    this.cancelSeek(userId);
+    for (const [k, c] of this.challenges) if (c.userId === userId) this.challenges.delete(k);
+  }
+
   purge() {
     const now = Date.now();
     for (const [k, c] of this.challenges) if (now - c.createdAt > CHALLENGE_TTL) this.challenges.delete(k);

@@ -1,6 +1,9 @@
 import { get, patch } from '../api.js';
 import { html, el, icon, avatar, timeAgo, tcLabel, toast, CATEGORY_NAMES } from '../dom.js';
-import { store, navigate } from '../app.js';
+import { store, navigate, isStaff } from '../app.js';
+import { openReport } from '../report.js';
+
+const ROLE_LABELS = { mod: 'Moderator', admin: 'Admin', owner: 'Owner' };
 
 // One row of a game table, from the point of view of game.viewerColor.
 export function gameRow(g) {
@@ -39,13 +42,14 @@ export default async function profile(root, { name }) {
     <div class="profile-head">
       ${avatar(p.username, 76)}
       <div class="grow">
-        <h1>${p.username}</h1>
+        <h1>${p.username}${ROLE_LABELS[p.role] ? html` <span class="role-badge role-${p.role}">${ROLE_LABELS[p.role]}</span>` : ''}</h1>
         <div class="muted small">Joined ${new Date(p.createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}
           ${p.online ? html` · <span style="color:var(--green)">online</span>` : ''}
           ${p.playingNow ? html` · <a href="/game/${p.playingNow}">playing now, watch</a>` : ''}</div>
         <div class="bio" style="margin-top:8px"></div>
       </div>
     </div>
+    ${p.banned ? html`<div class="notice notice-bad">This account has been closed for breaking the rules. Its games were cancelled and opponents got their rating back.</div>` : ''}
     <div class="cols">
       <div class="stack">
         <div class="ratings">${['bullet', 'blitz', 'rapid'].map((c) => html`
@@ -83,10 +87,13 @@ export default async function profile(root, { name }) {
           <div class="row between small"><span class="muted">${icon('computer', 15)} Games against bots</span><span class="num">${p.botStats.wins} won of ${p.botStats.total}</span></div>
         </div>
         ${mine ? html`<a class="btn btn-block" href="/settings">${icon('gear')} Settings</a>` : ''}
+        ${isStaff(store.me) && !mine ? html`<a class="btn btn-block" href="/mod?user=${encodeURIComponent(p.username)}">${icon('shield')} Open in moderation</a>` : ''}
+        ${store.me && !mine && !p.banned ? html`<button class="btn btn-ghost btn-block btn-report" data-report>${icon('report', 16)} Report ${p.username}</button>` : ''}
       </div>
     </div>
   </div>`);
   root.append(page);
+  page.querySelector('[data-report]')?.addEventListener('click', () => openReport(p.username));
 
   // bio
   const bioEl = page.querySelector('.bio');

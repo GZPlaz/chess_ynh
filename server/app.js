@@ -3,11 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { openDb } from './db.js';
+import { openDb, ensureOwner } from './db.js';
 import {
   hashPassword, verifyPassword, verifyDummy, validateUsername, validatePassword,
   createSession, sessionCookie, clearCookie, userFromRequest, destroySession,
 } from './auth.js';
+import { Moderation, REPORT_REASONS } from './moderation.js';
 import { GameManager } from './games.js';
 import { Lobby } from './lobby.js';
 import { getRatings } from './ratings.js';
@@ -42,13 +43,15 @@ const SECURITY_HEADERS = {
     "worker-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 };
 
-export function createApp({ dbPath = ':memory:', trustProxy = false, log = () => {} } = {}) {
+export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName = null, log = () => {} } = {}) {
   const db = openDb(dbPath);
+  ensureOwner(db, ownerName);
   const userStreams = new Map(); // userId -> Set<res>
   const anonStreams = new Set();
   const loginLimiter = new RateLimiter(20, 60000);
   const registerLimiter = new RateLimiter(6, 60 * 60000);
   const chatLimiter = new RateLimiter(20, 30000);
+  const reportLimiter = new RateLimiter(5, 10 * 60000);
 
   function notifyUser(userId, event, data) {
     const set = userStreams.get(userId);
@@ -71,6 +74,15 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, log = () =>
     },
   });
   const lobby = new Lobby(db, games, { notifyUser, broadcastSeeks });
+  const mod = new Moderation(db, games, lobby, {
+    // A banned player is signed out at once: close their event streams so open tabs notice.
+    onBanned(userId) {
+      notifyUser(userId, 'banned', {});
+      for (const res of userStreams.get(userId) ?? []) res.end();
+      userStreams.delete(userId);
+      for (const set of games.watchers.values()) for (const w of set) if (w.userId === userId) w.res.end();
+    },
+  });
 
   // ------------------------------------------------------------- helpers
 
@@ -93,6 +105,9 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, log = () =>
         createdAt: user.createdAt,
         ratings: getRatings(db, user.id),
         activeGameId: active?.id ?? null,
+        role: user.role,
+        assist: user.assist,
+        openReports: mod.openReportCount(user),
       },
     };
   }
@@ -140,6 +155,7 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, log = () =>
       .run(username, hashPassword(password), Date.now());
     const token = createSession(db, Number(info.lastInsertRowid));
     ctx.setCookie(sessionCookie(token, isSecure(ctx.req)));
+    ensureOwner(db, ownerName);
     const user = userFromRequest(db, { headers: { cookie: `rk_session=${token}` } });
     return meView(user);
   });
@@ -150,9 +166,10 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, log = () =>
     if (typeof username !== 'string' || typeof password !== 'string' || password.length > 200) {
       throw new HttpError(400, 'Enter your username and password.');
     }
-    const row = db.prepare('SELECT id, password_hash FROM users WHERE username = ?').get(username);
+    const row = db.prepare('SELECT id, password_hash, banned_at, ban_reason FROM users WHERE username = ?').get(username);
     if (!row) { verifyDummy(password); throw new HttpError(401, 'Wrong username or password.'); }
     if (!verifyPassword(password, row.password_hash)) throw new HttpError(401, 'Wrong username or password.');
+    if (row.banned_at) throw new HttpError(403, `This account has been banned. Reason: ${row.ban_reason || 'breaking the rules'}.`);
     const token = createSession(db, row.id);
     ctx.setCookie(sessionCookie(token, isSecure(ctx.req)));
     return meView(userFromRequest(db, { headers: { cookie: `rk_session=${token}` } }));
@@ -191,7 +208,7 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, log = () =>
 
   // profiles
   route('GET', '/api/users/:name', (ctx) => {
-    const row = db.prepare('SELECT id, username, bio, created_at FROM users WHERE username = ?').get(ctx.params.name);
+    const row = db.prepare('SELECT id, username, bio, created_at, role, banned_at FROM users WHERE username = ?').get(ctx.params.name);
     if (!row) throw new HttpError(404, 'No player by that name.');
     const stats = db.prepare(`
       SELECT
@@ -221,6 +238,8 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, log = () =>
       history,
       playingNow: active ? active.id : null,
       online: userStreams.has(row.id),
+      role: row.role,
+      banned: !!row.banned_at,
     };
   });
 
@@ -234,7 +253,7 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, log = () =>
     if (filter === 'computer') extra = 'AND bot_id IS NOT NULL';
     else if (filter === 'live') extra = 'AND bot_id IS NULL';
     const rows = db.prepare(`
-      SELECT * FROM games WHERE (white_id = ? OR black_id = ?) AND status != 'aborted' AND created_at < ? ${extra}
+      SELECT * FROM games WHERE (white_id = ? OR black_id = ?) AND status NOT IN ('aborted', 'cancelled') AND created_at < ? ${extra}
       ORDER BY created_at DESC LIMIT ?`).all(row.id, row.id, before, limit);
     return { games: rows.map((r) => games.summary(r, row.id)), more: rows.length === limit };
   });
@@ -244,14 +263,14 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, log = () =>
     if (!CATEGORIES.includes(cat)) throw new HttpError(400, 'Unknown category');
     const rows = db.prepare(`
       SELECT u.username, r.rating, r.games, r.peak FROM ratings r JOIN users u ON u.id = r.user_id
-      WHERE r.category = ? AND r.games > 0 ORDER BY r.rating DESC, r.games DESC LIMIT 100`).all(cat);
+      WHERE r.category = ? AND r.games > 0 AND u.banned_at IS NULL ORDER BY r.rating DESC, r.games DESC LIMIT 100`).all(cat);
     return { category: cat, players: rows };
   });
 
   route('GET', '/api/stats', () => {
     let playing = 0;
     for (const g of games.live.values()) if (g.status === 'active') playing++;
-    const players = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+    const players = db.prepare('SELECT COUNT(*) AS n FROM users WHERE banned_at IS NULL').get().n;
     const played = db.prepare("SELECT COUNT(*) AS n FROM games WHERE status = 'ended'").get().n;
     return { online: userStreams.size, playing, players, played };
   });
@@ -364,6 +383,30 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, log = () =>
   route('DELETE', '/api/challenges/:code', (ctx) => { lobby.cancelChallenge(requireUser(ctx), ctx.params.code); return { ok: true }; });
 
   // personal event stream: pairing notifications and lobby updates
+  // reports and moderation
+  route('GET', '/api/report-reasons', () => ({ reasons: REPORT_REASONS }));
+  route('POST', '/api/reports', async (ctx) => {
+    const user = requireUser(ctx);
+    if (!reportLimiter.check(String(user.id))) throw new HttpError(429, 'Slow down a little before sending another report.');
+    mod.fileReport(user, await ctx.body());
+    return { ok: true };
+  });
+
+  route('GET', '/api/mod/reports', (ctx) => ({ reports: mod.listReports(ctx.user, ctx.query.get('status') === 'closed' ? 'closed' : 'open') }));
+  route('POST', '/api/mod/reports/:id/resolve', async (ctx) => { mod.resolveReport(ctx.user, ctx.params.id, await ctx.body()); return { ok: true }; });
+  route('GET', '/api/mod/users', (ctx) => ({ users: mod.searchUsers(ctx.user, ctx.query.get('q')) }));
+  route('GET', '/api/mod/users/:name', (ctx) => ({ user: mod.userDetail(ctx.user, ctx.params.name) }));
+  route('POST', '/api/mod/users/:name/ban', async (ctx) => mod.ban(ctx.user, ctx.params.name, (await ctx.body()).reason));
+  route('POST', '/api/mod/users/:name/unban', (ctx) => { mod.unban(ctx.user, ctx.params.name); return { ok: true }; });
+  route('GET', '/api/mod/audit', (ctx) => ({ entries: mod.auditLog(ctx.user) }));
+  route('POST', '/api/admin/users/:name/rating', async (ctx) => {
+    const { category, rating } = await ctx.body();
+    mod.setRating(ctx.user, ctx.params.name, category, rating);
+    return { ok: true };
+  });
+  route('POST', '/api/admin/users/:name/role', async (ctx) => { mod.setRole(ctx.user, ctx.params.name, (await ctx.body()).role); return { ok: true }; });
+  route('POST', '/api/owner/users/:name/assist', async (ctx) => { mod.setAssist(ctx.user, ctx.params.name, !!(await ctx.body()).enabled); return { ok: true }; });
+
   route('GET', '/api/events', (ctx) => {
     openStream(ctx.req, ctx.res);
     ctx.streaming = true;
@@ -512,5 +555,5 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, log = () =>
     for (const r of anonStreams) r.end();
   };
 
-  return { server, db, games, lobby };
+  return { server, db, games, lobby, mod };
 }

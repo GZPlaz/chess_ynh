@@ -8,6 +8,7 @@ const trustProxy = process.env.TRUST_PROXY === '1';
 const { server } = createApp({
   dbPath,
   trustProxy,
+  ownerName: process.env.OWNER_USERNAME || null,
   log: (level, ...args) => console[level === 'error' ? 'error' : 'log'](new Date().toISOString(), ...args),
 });
 

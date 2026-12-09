@@ -568,3 +568,68 @@ textarea.input { resize: vertical; min-height: 90px; font-family: var(--mono); f
 .review-mini { display: flex; align-items: center; gap: 16px; margin-top: 8px; }
 .review-mini .big { font: 600 1.6rem/1 var(--serif); display: block; }
 .review-mini .label { display: block; margin-top: 3px; }
+
+/* ------------------------------------------------------- moderation */
+
+.role-badge {
+  display: inline-block; vertical-align: middle; margin-left: 6px; padding: 1px 7px 2px;
+  font: 600 .68rem/1.4 var(--sans); letter-spacing: .06em; text-transform: uppercase;
+  border-radius: 3px; border: 1px solid var(--line-2); color: var(--text-2);
+}
+.role-mod { border-color: #4f6f8f; color: var(--blue); }
+.role-admin { border-color: #8a6a2a; color: var(--accent); }
+.role-owner { background: var(--accent); border-color: var(--accent-dark); color: var(--accent-ink); }
+.role-banned { border-color: #7a3b2b; color: var(--red); }
+.role-user { display: none; }
+.pill { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 9px; font-size: .74rem; background: var(--bg-4); color: var(--text-2); }
+.menu .count { margin-left: auto; background: var(--red); color: #fff; font-size: .72rem; border-radius: 9px; padding: 0 6px; }
+.notice { padding: 11px 14px; border-radius: var(--radius); border: 1px solid var(--line-2); background: var(--bg-2); margin-bottom: 18px; }
+.notice-bad { border-color: #6b3427; background: #2a1c17; color: #efc2b3; }
+.btn-report { color: var(--text-3); font-weight: 500; }
+.btn-report:hover { color: #f1b6a5; }
+
+.report-form { max-width: 100%; }
+.mod .btn-danger { color: #f1b6a5; }
+.report-form h2 { margin-top: 0; }
+.report-form .reasons { margin: 6px 0 10px; }
+.report-form .check { padding: 5px 0; }
+.report-form textarea.input { font-family: var(--sans); font-size: .92rem; min-height: 80px; }
+
+.mod-tabs { margin-bottom: 4px; }
+.mod-tabs button { flex: none; padding-left: 18px; padding-right: 18px; }
+.reports > .report + .report { margin-top: 12px; }
+.report blockquote {
+  margin: 12px 0 0; padding: 8px 12px; border-left: 3px solid var(--line-2); background: var(--bg);
+  border-radius: 0 4px 4px 0; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.report-actions { margin-top: 12px; }
+.report-actions .input { padding: 7px 10px; }
+.report-closed { margin-top: 10px; }
+.mod-users { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; margin-top: 16px; align-items: start; }
+@media (max-width: 860px) { .mod-users { grid-template-columns: 1fr; } }
+.user-search .card-head { padding: 12px; margin: 0; }
+.user-results { max-height: 60vh; overflow: auto; }
+.user-results .rowlink { display: flex; align-items: center; gap: 8px; }
+.mod .ratings .rcard { cursor: default; }
+.assist-row { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.table tr.cancelled td { opacity: .5; text-decoration: line-through; text-decoration-color: rgba(214, 105, 75, .6); }
+.audit td { vertical-align: top; }
+.act { color: var(--text); }
+.act-bad { color: var(--red); font-weight: 600; }
+
+/* engine assist, shown only to accounts the owner enabled it for */
+.assist {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--blue) 9%, var(--bg-2));
+}
+.assist-label { display: inline-flex; align-items: center; gap: 5px; font-size: .78rem; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--blue); }
+.assist .btn { order: 3; margin-left: auto; padding: 2px 8px; }
+.user-detail .list > li { display: block; }
+.report-bar { margin: 16px 0 12px; }
+.report-bar .seg { flex: none; }
+@media (max-width: 600px) {
+  .mod .table td:nth-child(3), .mod .table td:nth-child(4) { display: none; }
+  .mod .ratings { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .mod .ratings .rcard { padding: 10px; }
+  .mod .ratings .rmeta { font-size: .72rem; }
+}
