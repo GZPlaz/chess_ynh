@@ -1,0 +1,25 @@
+#!/bin/bash
+
+source _common.sh
+source /usr/share/yunohost/helpers
+
+owner="${owner:-}"
+ynh_app_setting_set --key=owner --value="$owner"
+
+ynh_script_progression "Installing Node.js..."
+ynh_nodejs_install
+
+ynh_script_progression "Setting up source files..."
+_rookery_copy_app
+chown -R "$app:$app" "$data_dir"
+chmod 750 "$data_dir"
+
+ynh_script_progression "Adding system configurations related to $app..."
+ynh_config_add_nginx
+ynh_config_add_systemd
+yunohost service add "$app" --description="Rookery chess server"
+
+ynh_script_progression "Starting $app's systemd service..."
+ynh_systemctl --service="$app" --action="start" --wait_until="Rookery is running" --log_path="systemd"
+
+ynh_script_progression "Installation of $app completed"

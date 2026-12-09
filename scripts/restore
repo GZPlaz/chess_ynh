@@ -1,0 +1,34 @@
+#!/bin/bash
+
+source ../settings/scripts/_common.sh
+source /usr/share/yunohost/helpers
+
+ynh_script_progression "Restoring the app main directory..."
+ynh_restore "$install_dir"
+chown -R "$app:www-data" "$install_dir"
+chmod -R o-rwx "$install_dir"
+
+ynh_script_progression "Restoring the data directory..."
+ynh_restore "$data_dir"
+# Use the consistent snapshot taken at backup time, not the live WAL files.
+if [ -f "$data_dir/rookery-snapshot.db" ]; then
+    mv -f "$data_dir/rookery-snapshot.db" "$data_dir/rookery.db"
+    rm -f "$data_dir/rookery.db-wal" "$data_dir/rookery.db-shm"
+fi
+chown -R "$app:$app" "$data_dir"
+chmod 750 "$data_dir"
+
+ynh_script_progression "Reinstalling Node.js..."
+ynh_nodejs_install
+
+ynh_script_progression "Restoring system configurations related to $app..."
+ynh_restore "/etc/nginx/conf.d/$domain.d/$app.conf"
+ynh_restore "/etc/systemd/system/$app.service"
+systemctl enable "$app.service" --quiet
+yunohost service add "$app" --description="Rookery chess server"
+
+ynh_script_progression "Reloading NGINX web server and $app's service..."
+ynh_systemctl --service="$app" --action="start" --wait_until="Rookery is running" --log_path="systemd"
+ynh_systemctl --service=nginx --action=reload
+
+ynh_script_progression "Restoration completed for $app"

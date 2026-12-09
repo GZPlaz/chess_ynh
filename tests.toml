@@ -1,0 +1,10 @@
+#:schema https://raw.githubusercontent.com/YunoHost/apps/master/schemas/tests.v1.schema.json
+
+test_format = 1.0
+
+[default]
+
+    # Rookery needs a domain of its own, so it cannot be tested under a sub-path.
+    exclude = ["install.subdir"]
+
+    args.owner = "chessowner"

@@ -1,0 +1,16 @@
+#!/bin/bash
+
+source _common.sh
+source /usr/share/yunohost/helpers
+
+ynh_script_progression "Removing system configurations related to $app..."
+if ynh_hide_warnings yunohost service status "$app" >/dev/null; then
+    yunohost service remove "$app"
+fi
+ynh_config_remove_systemd
+ynh_config_remove_nginx
+ynh_nodejs_remove
+
+# The data directory (the database) is kept unless --purge is used;
+# YunoHost handles that through the data_dir resource.
+ynh_script_progression "Removal of $app completed"

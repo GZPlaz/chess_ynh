@@ -17,7 +17,7 @@ No npm dependencies, no build step, no external services: one Node process and a
 - **Leaderboard** for each speed.
 - **Reports and moderation**: players can report each other from a profile or a game. Staff work through reports, look players up and read an action log on the Moderation page (`/mod`).
 - **Bans**: banning signs the player out and blocks login. Every game they played is cancelled, including one in progress. Each opponent's rating change from those games is reversed, and the games no longer count towards their totals. Unbanning restores login only.
-- **Roles**: `mod` handles reports and bans. `admin` can also set any player's ratings and appoint mods. `owner` can also appoint admins and turn on engine assist for chosen accounts: in their live games, the engine runs in their browser on their turn and shows its top move with an arrow. Nobody can act on an account of equal or higher rank.
+- **Roles**: `mod` handles reports and bans. `admin` can also set any player's ratings and appoint mods. `owner` can also appoint admins and turn on engine assist for chosen accounts: in their live games and bot games, the engine runs in their browser on their turn and shows its top move with an arrow. Nobody can act on an account of equal or higher rank.
 - **Board settings**: six board themes, sounds, legal-move dots, coordinates, animation speed, auto-queen and resign confirmation. Arrows (right-drag) and square marks (right-click) are available on every board.
 
 ## Running it
@@ -41,6 +41,21 @@ Settings are environment variables:
 | `TRUST_PROXY` | unset | Set to `1` behind a reverse proxy, so `X-Forwarded-For`/`-Proto` are trusted (rate limits, secure cookies) |
 
 For production, put it behind a reverse proxy with HTTPS and set `TRUST_PROXY=1`. Live updates use Server-Sent Events, so turn off response buffering for `/api/` (nginx: `proxy_buffering off;`). Keep it to one process: live games and the lobby are held in memory, and active games are reloaded from the database on restart.
+
+## Installing on YunoHost
+
+This repository is also a YunoHost package (packaging v2, helpers 2.1, YunoHost 12 or later). Install it from the admin panel's "Install a custom app" field with this repository's URL, or from the command line:
+
+```bash
+sudo yunohost app install https://github.com/GZPlaz/prodigy_ynh
+```
+
+- Rookery needs a domain or subdomain of its own, such as `chess.example.com`. It cannot run under a path.
+- The installer asks which Rookery account becomes the owner. If you leave it empty, the first account created on the site is the owner.
+- Node.js 22 is installed with YunoHost's helper. The site runs as a systemd service (`rookery`) behind NGINX, which is set up with buffering off so live updates work.
+- The database is kept in `/home/yunohost.app/rookery/` and survives upgrades. Backups take a consistent SQLite snapshot without stopping the site.
+
+The package files are `manifest.toml`, `tests.toml`, `scripts/`, `conf/` and `doc/`.
 
 ## Tests
 

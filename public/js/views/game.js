@@ -3,14 +3,14 @@
 import { get, post, stream } from '../api.js';
 import { html, el, icon, toast, tcLabel, CATEGORY_NAMES } from '../dom.js';
 import { Chess, START_FEN } from '/shared/chess.js';
-import { formatScore } from '/shared/engine.js';
 import { Board } from '../board.js';
-import { PlayerBar, MoveList, navButtons, showResult, describeResult, gameShell, frameOf, EngineClient } from '../components.js';
+import { PlayerBar, MoveList, navButtons, showResult, describeResult, gameShell, frameOf } from '../components.js';
 import { settings } from '../settings.js';
 import { sound } from '../sound.js';
 import { store, navigate, refreshMe } from '../app.js';
 import { ReviewCard } from '../review.js';
 import { openReport } from '../report.js';
+import { EngineAssist } from '../assist.js';
 
 export default async function gameView(root, { id }) {
   let data;
@@ -248,7 +248,6 @@ export default async function gameView(root, { id }) {
     const a = b.dataset.a;
     if (a === 'flip') return flip();
     if (a === 'report') return openReport((you === 'w' ? s.black : s.white).username, id);
-    if (a === 'assist-toggle') { assistHidden = !assistHidden; sessionStorage.setItem('rk.assistHidden', assistHidden ? '1' : ''); lastAssistKey = null; return updateAssist(); }
     if (a === 'resign' && settings.get('confirmResign') && !resignArmed) {
       resignArmed = true;
       renderActions();
@@ -295,47 +294,17 @@ export default async function gameView(root, { id }) {
     updateAssist();
   }
 
-  // ------------------------------------------------------------ engine assist
-  // Only for accounts the site owner has switched it on for. The engine runs
-  // in this browser on our own turn and points at its preferred move.
-  const assistOn = !!store.me?.assist && !!you && !isBotGame;
-  const assistSlot = shell.panel.querySelector('.assist-slot');
-  let assistEngine = null;
-  let assistHidden = sessionStorage.getItem('rk.assistHidden') === '1';
-  let lastAssistKey = null;
-
+  // Engine assist, only for accounts the owner switched it on for.
+  const assist = store.me?.assist && you && !isBotGame
+    ? new EngineAssist(shell.panel.querySelector('.assist-slot'), board) : null;
   function updateAssist() {
-    if (!assistOn) return;
-    const atEnd = viewPly === frames.length - 1;
-    const myTurn = s.status === 'active' && atEnd && chess.turnColor() === you;
-    assistSlot.hidden = s.status !== 'active';
-    const key = myTurn && !assistHidden ? s.moves.length : null;
-    if (key === lastAssistKey) return;
-    lastAssistKey = key;
-    assistEngine ??= new EngineClient();
-    assistEngine.stop();
-    board.setAutoArrows([]);
-    const head = html`<span class="assist-label">${icon('bulb', 15)} Engine</span>
-      <button class="btn btn-ghost btn-sm" data-a="assist-toggle">${assistHidden ? 'Show' : 'Hide'}</button>`;
-    if (assistHidden) { assistSlot.innerHTML = String(html`<div class="assist">${head}</div>`); return; }
-    if (!myTurn) { assistSlot.innerHTML = String(html`<div class="assist">${head}<span class="faint small">Waits for your move.</span></div>`); return; }
-    assistSlot.innerHTML = String(html`<div class="assist">${head}<span class="faint small">Thinking…</span></div>`);
-    // Stay well inside the clock: about a thirtieth of what is left, capped at two seconds.
-    const left = currentClock(you);
-    const timeMs = left == null ? 2000 : Math.max(150, Math.min(2000, left / 30));
-    assistEngine.analyze(START_FEN, s.moves, { timeMs, depth: 20 }, (info) => {
-      if (lastAssistKey !== key || !info.uci[0]) return;
-      showAssist(head, info);
-    }).then((done) => {
-      if (done && lastAssistKey === key && done.uci[0]) showAssist(head, done);
-    }).catch(() => {});
-  }
-
-  function showAssist(head, info) {
-    const u = info.uci[0];
-    board.setAutoArrows([{ from: u.slice(0, 2), to: u.slice(2, 4), kind: 'engine', opacity: 0.75 }]);
-    assistSlot.innerHTML = String(html`<div class="assist">${head}
-      <span><strong>${info.san[0]}</strong> <span class="faint small num">${formatScore(info.score, true)} · depth ${info.depth}</span></span></div>`);
+    assist?.update({
+      active: s.status === 'active',
+      myTurn: viewPly === frames.length - 1 && chess.turnColor() === you,
+      startFen: START_FEN,
+      moves: s.moves,
+      clockMs: currentClock(you),
+    });
   }
 
   // ------------------------------------------------------------ moves
@@ -446,7 +415,7 @@ export default async function gameView(root, { id }) {
     clearInterval(tick);
     closeStream?.();
     review?.destroy();
-    assistEngine?.destroy();
+    assist?.destroy();
     nav.destroy();
     board.destroy();
     document.removeEventListener('keydown', onKey);

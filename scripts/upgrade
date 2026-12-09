@@ -1,0 +1,26 @@
+#!/bin/bash
+
+source _common.sh
+source /usr/share/yunohost/helpers
+
+ynh_app_setting_set_default --key=owner --value=""
+
+ynh_script_progression "Stopping $app's systemd service..."
+ynh_systemctl --service="$app" --action="stop"
+
+ynh_script_progression "Upgrading Node.js..."
+ynh_nodejs_install
+
+ynh_script_progression "Upgrading source files..."
+# The database lives in $data_dir and is left alone; the app migrates it on start.
+_rookery_copy_app
+
+ynh_script_progression "Upgrading system configurations related to $app..."
+ynh_config_add_nginx
+ynh_config_add_systemd
+yunohost service add "$app" --description="Rookery chess server"
+
+ynh_script_progression "Starting $app's systemd service..."
+ynh_systemctl --service="$app" --action="start" --wait_until="Rookery is running" --log_path="systemd"
+
+ynh_script_progression "Upgrade of $app completed"

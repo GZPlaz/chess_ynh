@@ -11,6 +11,7 @@ import { sound } from '../sound.js';
 import { settings } from '../settings.js';
 import { store, navigate } from '../app.js';
 import { ReviewCard } from '../review.js';
+import { EngineAssist } from '../assist.js';
 
 const KEY = 'rk.botgame';
 
@@ -77,6 +78,7 @@ export default async function botGameView(root) {
       </div>
       <button class="btn btn-ghost btn-icon" data-a="flip" title="Flip board (f)">${icon('flip')}</button>
     </div>
+    <div class="assist-slot" hidden></div>
     <div class="review-slot"></div>
     <div class="panel-body"></div>
     <div class="status-line"></div>
@@ -190,6 +192,19 @@ export default async function botGameView(root) {
 
   function renderAll(animate = true) {
     renderBoard(animate); renderPlayers(); renderMoves(); renderClocks(); renderStatus(); renderActions();
+    updateAssist();
+  }
+
+  // Engine assist, only for accounts the owner switched it on for.
+  const assist = store.me?.assist ? new EngineAssist(shell.panel.querySelector('.assist-slot'), board) : null;
+  function updateAssist() {
+    assist?.update({
+      active: !g.over,
+      myTurn: !thinking && viewPly === frames.length - 1 && chess.turnColor() === you,
+      startFen: chess.startFen,
+      moves: g.moves,
+      clockMs: g.clock ? clockFor(you) : null,
+    });
   }
 
   function goTo(ply) {
@@ -197,7 +212,7 @@ export default async function botGameView(root) {
     viewPly = ply;
     review?.setPly(ply);
     board.setAutoArrows([]);
-    renderBoard(true); renderPlayers(); renderMoves();
+    renderBoard(true); renderPlayers(); renderMoves(); updateAssist();
   }
 
   // ------------------------------------------------------------ play
@@ -375,6 +390,7 @@ export default async function botGameView(root) {
     clearInterval(tick);
     review?.destroy();
     engine.destroy();
+    assist?.destroy();
     nav.destroy();
     board.destroy();
     document.removeEventListener('keydown', onKey);
