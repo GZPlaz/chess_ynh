@@ -560,3 +560,11 @@ textarea.input { resize: vertical; min-height: 90px; font-family: var(--mono); f
 .kbd { font: 600 .78rem var(--mono); border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 4px; padding: 1px 5px; color: var(--text-2); }
 .footer { border-top: 1px solid var(--line); color: var(--text-3); font-size: .85rem; padding: 18px 22px; text-align: center; }
 .footer a { color: var(--text-2); }
+
+.result-review {
+  text-align: left; background: var(--bg-3); border: 1px solid var(--line); border-radius: 6px;
+  padding: 10px 12px; margin: 0 0 16px;
+}
+.review-mini { display: flex; align-items: center; gap: 16px; margin-top: 8px; }
+.review-mini .big { font: 600 1.6rem/1 var(--serif); display: block; }
+.review-mini .label { display: block; margin-top: 3px; }

@@ -1,13 +1,14 @@
 // Live game against a person (also used to watch and to replay finished games).
 
 import { get, post, stream } from '../api.js';
-import { html, el, icon, toast, tcLabel, formatClock, CATEGORY_NAMES } from '../dom.js';
+import { html, el, icon, toast, tcLabel, CATEGORY_NAMES } from '../dom.js';
 import { Chess } from '/shared/chess.js';
 import { Board } from '../board.js';
 import { PlayerBar, MoveList, navButtons, showResult, describeResult, gameShell, frameOf } from '../components.js';
 import { settings } from '../settings.js';
 import { sound } from '../sound.js';
 import { store, navigate, refreshMe } from '../app.js';
+import { ReviewCard } from '../review.js';
 
 export default async function gameView(root, { id }) {
   let data;
@@ -57,6 +58,7 @@ export default async function gameView(root, { id }) {
       </div>
     </div>
     <div class="offer-slot"></div>
+    <div class="review-slot"></div>
     ${you && !isBotGame ? html`<div class="tabs">
       <button data-tab="moves" class="on">${icon('list', 16)} Moves</button>
       <button data-tab="chat">${icon('chat', 16)} Chat <span class="badge" hidden></span></button>
@@ -68,6 +70,25 @@ export default async function gameView(root, { id }) {
   const statusEl = shell.panel.querySelector('.status-line');
   const actionsEl = shell.panel.querySelector('.actions');
   const offerSlot = shell.panel.querySelector('.offer-slot');
+  const reviewSlot = shell.panel.querySelector('.review-slot');
+  let review = null;
+  let reviewTags = {};
+
+  // Free review once the game is over, computed in this browser.
+  function startReview() {
+    if (review || s.status !== 'ended' || s.moves.length < 2) return null;
+    review = new ReviewCard({
+      moves: s.moves,
+      names: { w: s.white.username, b: s.black.username },
+      you,
+      analysisUrl: `/analysis?game=${id}`,
+      onDone: (r) => { reviewTags = r.tags; renderMoves(); },
+      onSelectPly: (p) => goTo(p),
+    });
+    reviewSlot.append(review.root);
+    review.start();
+    return review;
+  }
   const badge = shell.panel.querySelector('.badge');
 
   const moveList = new MoveList((ply) => goTo(ply));
@@ -152,7 +173,7 @@ export default async function gameView(root, { id }) {
 
   function renderMoves() {
     if (tab !== 'moves') return;
-    moveList.render(chess.sanHistory, viewPly, { empty: s.status === 'active' ? 'The game is about to begin.' : 'No moves were played.' });
+    moveList.render(chess.sanHistory, viewPly, { tags: reviewTags, empty: s.status === 'active' ? 'The game is about to begin.' : 'No moves were played.' });
   }
 
   function currentClock(c) {
@@ -255,6 +276,7 @@ export default async function gameView(root, { id }) {
     renderBoard(true);
     renderPlayers();
     renderMoves();
+    review?.setPly(ply);
   }
 
   function renderAll(animate = true) {
@@ -344,8 +366,10 @@ export default async function gameView(root, { id }) {
       buttons.push({ label: 'Rematch', primary: true, onClick: () => post(`/api/games/${id}/rematch`).then((r) => applyState(r.game)).catch((e) => toast(e.message, 'error')) });
       buttons.push({ label: 'New game', onClick: () => navigate('/play') });
     }
-    buttons.push({ label: 'Review game', onClick: () => navigate(`/analysis?game=${id}`) });
+    buttons.push({ label: 'Full review', onClick: () => navigate(`/analysis?game=${id}`) });
+    const rv = startReview();
     setTimeout(() => showResult({
+      review: rv,
       result: s.result, reason: s.reason, you,
       white: s.white, black: s.black, category: s.category,
       ratingAfter: myRating && myRating.ratingDiff != null ? myRating.rating + myRating.ratingDiff : null,
@@ -356,6 +380,7 @@ export default async function gameView(root, { id }) {
   // ------------------------------------------------------------ live
   renderAll(false);
   if (s.status === 'active' && s.moves.length === 0) sound.start();
+  startReview();
 
   let closeStream = null;
   if (s.status === 'active' || (you && !isBotGame)) {
@@ -370,6 +395,7 @@ export default async function gameView(root, { id }) {
   return () => {
     clearInterval(tick);
     closeStream?.();
+    review?.destroy();
     nav.destroy();
     board.destroy();
     document.removeEventListener('keydown', onKey);
@@ -377,4 +403,3 @@ export default async function gameView(root, { id }) {
   };
 }
 
-export { formatClock };

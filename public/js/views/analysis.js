@@ -2,15 +2,13 @@
 // checked by the engine, then marked as an inaccuracy, mistake or blunder.
 
 import { get } from '../api.js';
-import { html, el, icon, toast, modal, copyText } from '../dom.js';
+import { html, raw, el, icon, toast, modal, copyText } from '../dom.js';
 import { Chess, parsePgn, START_FEN } from '/shared/chess.js';
 import { MATE, formatScore } from '/shared/engine.js';
 import { Board } from '../board.js';
 import { PlayerBar, MoveList, navButtons, gameShell, frameOf, EngineClient } from '../components.js';
 import { sound } from '../sound.js';
-
-const winPct = (cp) => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
-const toCp = (s) => (Math.abs(s) > MATE - 200 ? (s > 0 ? 10000 : -10000) : Math.max(-3000, Math.min(3000, s)));
+import { winPct, runReview as startReviewJob, cachedReview, graphSvg, summaryTable, betterMove } from '../review.js';
 
 export default async function analysis(root, { query }) {
   let startFen = START_FEN;
@@ -50,7 +48,7 @@ export default async function analysis(root, { query }) {
   let reviewing = false;
 
   const engine = new EngineClient();
-  const reviewEngine = new EngineClient();
+  let reviewJob = null;
 
   // ------------------------------------------------------------ layout
   const shell = gameShell({ evalbar: true });
@@ -97,7 +95,7 @@ export default async function analysis(root, { query }) {
       if (!info) return;
       line = [...line.slice(0, ply), info.uci];
       rebuild();
-      if (review) { review = null; renderReview(); }
+      if (review || reviewing) { reviewJob?.cancel(); reviewing = false; review = null; renderReview(); }
       ply = frames.length - 1;
       sound.forMove(info, !!frames[ply].check);
       render();
@@ -196,7 +194,7 @@ export default async function analysis(root, { query }) {
   function renderReview() {
     if (!line.length) { reviewSlot.innerHTML = ''; return; }
     if (reviewing) {
-      reviewSlot.innerHTML = String(html`<div class="review-summary"><div class="row between small"><span>Reviewing moves…</span><span class="num prog-txt"></span></div>
+      reviewSlot.innerHTML = String(html`<div class="review-summary"><div class="row between small"><span>Reviewing in your browser…</span><span class="num prog-txt"></span></div>
         <div class="progress" style="margin-top:8px"><div style="width:0"></div></div></div>`);
       return;
     }
@@ -207,16 +205,9 @@ export default async function analysis(root, { query }) {
       return;
     }
     const names = meta ? { w: meta.white.username, b: meta.black.username } : { w: 'White', b: 'Black' };
-    const r = review;
     reviewSlot.innerHTML = String(html`<div class="review-summary">
-      <svg class="evalgraph" viewBox="0 0 300 70" preserveAspectRatio="none">${graph(r.evals)}</svg>
-      <div class="acc" style="margin-top:10px">
-        <span></span><span class="label">${names.w}</span><span class="label">${names.b}</span>
-        <span class="muted">Accuracy</span><span class="big num">${r.acc.w}</span><span class="big num">${r.acc.b}</span>
-        <span class="tag-inaccuracy">Inaccuracies ?!</span><span class="num">${r.counts.w.inaccuracy}</span><span class="num">${r.counts.b.inaccuracy}</span>
-        <span class="tag-mistake">Mistakes ?</span><span class="num">${r.counts.w.mistake}</span><span class="num">${r.counts.b.mistake}</span>
-        <span class="tag-blunder">Blunders ??</span><span class="num">${r.counts.w.blunder}</span><span class="num">${r.counts.b.blunder}</span>
-      </div></div>`);
+      <svg class="evalgraph" viewBox="0 0 300 70" preserveAspectRatio="none">${raw(graphSvg(review.evals, ply))}</svg>
+      <div style="margin-top:10px">${summaryTable(review, names)}</div></div>`);
     const g = reviewSlot.querySelector('.evalgraph');
     g.onclick = (e) => {
       const rect = g.getBoundingClientRect();
@@ -224,27 +215,15 @@ export default async function analysis(root, { query }) {
     };
   }
 
-  function graph(evals) {
-    const n = evals.length - 1 || 1;
-    const pts = evals.map((s, i) => [(i / n) * 300, 70 - (winPct(toCp(s)) / 100) * 70]);
-    const area = `M0,70 ${pts.map(([x, y]) => `L${x.toFixed(1)},${y.toFixed(1)}`).join(' ')} L300,70 Z`;
-    const cx = (ply / n) * 300;
-    return `<path d="${area}" fill="#efe7d6"/><line x1="0" x2="300" y1="35" y2="35" stroke="#7a7262" stroke-width=".6" stroke-dasharray="3 3"/>
-      <line x1="${cx}" x2="${cx}" y1="0" y2="70" stroke="#e2a640" stroke-width="1.5"/>`;
-  }
-
   function renderComment() {
     noteSlot.innerHTML = '';
     if (!review) return;
     const g = reviewSlot.querySelector('.evalgraph');
-    if (g) g.innerHTML = graph(review.evals);
+    if (g) g.innerHTML = graphSvg(review.evals, ply);
     if (ply === 0) return;
     const t = review.tags[ply];
-    const bestUci = review.best[ply - 1];
-    if (!t || !bestUci) return;
-    const c = new Chess(frames[ply - 1].fen);
-    const m = c.parseMove(bestUci);
-    const better = m !== null ? c.san(m) : null;
+    if (!t) return;
+    const better = betterMove(frames[ply - 1].fen, review.best[ply - 1]);
     const label = { blunder: 'a blunder', mistake: 'a mistake', inaccuracy: 'an inaccuracy' }[t.kind];
     noteSlot.innerHTML = String(html`<div class="engine-line small" style="min-height:0">
       <b class="${t.cls}">${chess.sanHistory[ply - 1]}${t.text}</b> is ${label}.${better ? html` Better was <b>${better}</b>.` : ''}</div>`);
@@ -254,46 +233,20 @@ export default async function analysis(root, { query }) {
     if (reviewing || !line.length) return;
     reviewing = true;
     renderReview();
-    const evals = [], best = [];
-    for (let i = 0; i < frames.length; i++) {
-      const c = new Chess(frames[i].fen);
-      const st = c.status();
-      if (st.over) {
-        evals.push(st.result === '1-0' ? MATE : st.result === '0-1' ? -MATE : 0);
-        best.push(null);
-      } else {
-        const r = await reviewEngine.analyze(startFen, line.slice(0, i), { timeMs: 450, depth: 14 });
-        if (!r) { reviewing = false; return; } // cancelled
-        evals.push(r.score);
-        best.push(r.best);
-      }
-      const bar = reviewSlot.querySelector('.progress > div');
-      if (bar) bar.style.width = `${((i + 1) / frames.length) * 100}%`;
-      const txt = reviewSlot.querySelector('.prog-txt');
-      if (txt) txt.textContent = `${i + 1} / ${frames.length}`;
-    }
-    const tags = {};
-    const accs = { w: [], b: [] };
-    const counts = { w: { inaccuracy: 0, mistake: 0, blunder: 0 }, b: { inaccuracy: 0, mistake: 0, blunder: 0 } };
-    const firstWhite = startFen.split(' ')[1] === 'w';
-    for (let i = 0; i < line.length; i++) {
-      const mover = (i % 2 === 0) === firstWhite ? 'w' : 'b';
-      const sign = mover === 'w' ? 1 : -1;
-      const before = winPct(sign * toCp(evals[i]));
-      const after = winPct(sign * toCp(evals[i + 1]));
-      const drop = Math.max(0, before - after);
-      accs[mover].push(Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * drop) - 3.1669)));
-      if (line[i] === best[i]) continue;
-      let kind = null;
-      if (drop >= 30) kind = 'blunder'; else if (drop >= 20) kind = 'mistake'; else if (drop >= 10) kind = 'inaccuracy';
-      if (kind) {
-        counts[mover][kind]++;
-        tags[i + 1] = { kind, cls: `tag-${kind}`, text: { blunder: '??', mistake: '?', inaccuracy: '?!' }[kind] };
-      }
-    }
-    const avg = (a) => (a.length ? (a.reduce((x, y) => x + y, 0) / a.length).toFixed(1) : '–');
-    review = { evals, best, tags, counts, acc: { w: avg(accs.w), b: avg(accs.b) } };
+    const moves = [...line];
+    reviewJob = startReviewJob({
+      startFen, moves,
+      onProgress: (done, total) => {
+        const bar = reviewSlot.querySelector('.progress > div');
+        if (bar) bar.style.width = `${(done / total) * 100}%`;
+        const txt = reviewSlot.querySelector('.prog-txt');
+        if (txt) txt.textContent = `${done} / ${total}`;
+      },
+    });
+    const r = await reviewJob.promise.catch(() => null);
     reviewing = false;
+    if (!r || moves.join() !== line.join()) { renderReview(); return; } // cancelled or line changed
+    review = r;
     renderReview();
     render(false);
   }
@@ -347,7 +300,9 @@ export default async function analysis(root, { query }) {
           meta = headers.White ? { white: { username: headers.White, bot: true }, black: { username: headers.Black || '?', bot: true }, result: headers.Result || '*' } : null;
         }
         rebuild();
-        review = null;
+        reviewJob?.cancel();
+        reviewing = false;
+        review = cachedReview(startFen, line);
         ply = 0;
         renderReview();
         render(false);
@@ -358,15 +313,16 @@ export default async function analysis(root, { query }) {
     };
   }
 
+  review = line.length ? cachedReview(startFen, line) : null; // reviewed earlier in this browser
   renderReview();
   render(false);
-  if (meta && line.length) runReview();
+  if (meta && line.length && !review) runReview();
   document.title = 'Analysis · Rookery';
 
   return () => {
     clearTimeout(analyseTimer);
     engine.destroy();
-    reviewEngine.destroy();
+    reviewJob?.cancel();
     nav.destroy();
     board.destroy();
     document.removeEventListener('keydown', onKey);

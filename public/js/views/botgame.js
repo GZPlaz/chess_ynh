@@ -10,6 +10,7 @@ import { PlayerBar, MoveList, navButtons, showResult, describeResult, gameShell,
 import { sound } from '../sound.js';
 import { settings } from '../settings.js';
 import { store, navigate } from '../app.js';
+import { ReviewCard } from '../review.js';
 
 const KEY = 'rk.botgame';
 
@@ -76,10 +77,30 @@ export default async function botGameView(root) {
       </div>
       <button class="btn btn-ghost btn-icon" data-a="flip" title="Flip board (f)">${icon('flip')}</button>
     </div>
+    <div class="review-slot"></div>
     <div class="panel-body"></div>
     <div class="status-line"></div>
     <div class="panel-foot"><div class="nav-slot"></div><div class="actions"></div></div>`);
   const body = shell.panel.querySelector('.panel-body');
+  const reviewSlot = shell.panel.querySelector('.review-slot');
+  let review = null;
+  let reviewTags = {};
+
+  // Free review once the game is over, computed in this browser.
+  function startReview() {
+    if (review || !g.over || g.moves.length < 2) return null;
+    review = new ReviewCard({
+      moves: g.moves,
+      names: { w: (you === 'w' ? youInfo : botInfo).username, b: (you === 'b' ? youInfo : botInfo).username },
+      you,
+      analysisUrl: g.serverId ? `/analysis?game=${g.serverId}` : `/analysis?moves=${g.moves.join(',')}`,
+      onDone: (r) => { reviewTags = r.tags; renderMoves(); },
+      onSelectPly: (p) => goTo(p),
+    });
+    reviewSlot.append(review.root);
+    review.start();
+    return review;
+  }
   const statusEl = shell.panel.querySelector('.status-line');
   const actionsEl = shell.panel.querySelector('.actions');
   const moveList = new MoveList((ply) => goTo(ply));
@@ -164,7 +185,7 @@ export default async function botGameView(root) {
   }
 
   function renderMoves() {
-    moveList.render(chess.sanHistory, viewPly, { empty: you === 'w' ? 'You have white. Your move.' : `${bot.name} has white.` });
+    moveList.render(chess.sanHistory, viewPly, { tags: reviewTags, empty: you === 'w' ? 'You have white. Your move.' : `${bot.name} has white.` });
   }
 
   function renderAll(animate = true) {
@@ -174,6 +195,7 @@ export default async function botGameView(root) {
   function goTo(ply) {
     if (ply == null || ply < 0 || ply >= frames.length) return;
     viewPly = ply;
+    review?.setPly(ply);
     board.setAutoArrows([]);
     renderBoard(true); renderPlayers(); renderMoves();
   }
@@ -249,6 +271,7 @@ export default async function botGameView(root) {
     const botWon = (result === '1-0' && botColor === 'w') || (result === '0-1' && botColor === 'b');
     const youWon = (result === '1-0' && you === 'w') || (result === '0-1' && you === 'b');
     topBar.say(botWon ? bot.win : youWon ? bot.lose : 'A draw. Fair enough.');
+    const rv = startReview();
     let gameId = null;
     if (store.me && !g.saved && g.moves.length >= 2) {
       try {
@@ -259,17 +282,19 @@ export default async function botGameView(root) {
         g.serverId = r.id;
         gameId = r.id;
         saveBotGame(g);
+        if (review) { review.analysisUrl = `/analysis?game=${r.id}`; review.render(); }
       } catch (e) { toast('Could not save this game: ' + e.message, 'error'); }
     }
     setTimeout(() => {
       if (destroyed) return;
       showResult({
+        review: rv,
         result, reason, you,
         white: you === 'w' ? youInfo : botInfo,
         black: you === 'b' ? youInfo : botInfo,
         buttons: [
           { label: 'Play again', primary: true, onClick: playAgain },
-          { label: 'Review game', onClick: () => analyze(gameId) },
+          { label: 'Full review', onClick: () => analyze(gameId) },
           { label: 'Choose another bot', onClick: () => navigate('/computer') },
         ],
       });
@@ -339,6 +364,7 @@ export default async function botGameView(root) {
   document.addEventListener('keydown', onKey);
 
   renderAll(false);
+  startReview();
   if (!g.moves.length && !g.over) { topBar.say(bot.hello); sound.start(); }
   if (!g.over && chess.turnColor() === botColor) botTurn();
   const tick = setInterval(() => { if (g.clock && !g.over) renderClocks(); }, 100);
@@ -347,6 +373,7 @@ export default async function botGameView(root) {
   return () => {
     destroyed = true;
     clearInterval(tick);
+    review?.destroy();
     engine.destroy();
     nav.destroy();
     board.destroy();

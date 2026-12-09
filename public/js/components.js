@@ -166,7 +166,7 @@ export function describeResult(result, reason, you) {
   return { title, why: why.charAt(0).toUpperCase() + why.slice(1), outcome };
 }
 
-export function showResult({ result, reason, you, white, black, category, ratingAfter, buttons = [] }) {
+export function showResult({ result, reason, you, white, black, category, ratingAfter, buttons = [], review = null }) {
   const d = describeResult(result, reason, you);
   const winner = result === '1-0' ? 'w' : result === '0-1' ? 'b' : null;
   const face = (p, c) => html`<div class="face${winner === c ? ' won' : ''}">
@@ -179,16 +179,18 @@ export function showResult({ result, reason, you, white, black, category, rating
     ${myDiff != null ? html`<p class="rating-change">${CATEGORY_NAMES[category] || ''} rating
       <b class="num">${ratingAfter ?? ''}</b>
       <span class="pdiff ${myDiff >= 0 ? 'up' : 'down'}">(${myDiff >= 0 ? '+' : ''}${myDiff})</span></p>` : ''}
+    ${review ? html`<div class="result-review"></div>` : ''}
     <div class="btns"></div>
   </div>`);
   const m = modal(box);
+  if (review) review.attachModal(box.querySelector('.result-review'));
   const row = box.querySelector('.btns');
   buttons.forEach((b, i) => {
     const btn = el(html`<button class="btn ${b.primary ? 'btn-primary' : ''} ${buttons.length % 2 && i === buttons.length - 1 ? 'wide' : ''}">${b.label}</button>`);
     btn.onclick = () => { if (b.keepOpen !== true) m.close(); b.onClick(btn); };
     row.append(btn);
   });
-  if (d.outcome === 'win') sound.end(); else sound.end();
+  sound.end();
   return m;
 }
 

@@ -1,5 +1,5 @@
 import { Chess } from '/shared/chess.js';
-import { Engine, botMove } from '/shared/engine.js';
+import { Engine, botMove, MATE } from '/shared/engine.js';
 
 const engine = new Engine(20);
 
@@ -37,6 +37,34 @@ self.onmessage = (e) => {
     if (type === 'bot') {
       const m = botMove(engine, pos, e.data.bot);
       self.postMessage({ id, type: 'done', move: m == null ? null : pos.uci(m) });
+      return;
+    }
+    if (type === 'review') {
+      // Walk the game once, searching each position. Reusing one engine keeps
+      // its transposition table warm between neighbouring positions.
+      const game = new Chess(fen);
+      const evals = [], best = [];
+      const total = moves.length + 1;
+      for (let i = 0; i < total; i++) {
+        const st = game.status();
+        let score, bestMove = null;
+        if (st.over) {
+          score = st.result === '1-0' ? MATE : st.result === '0-1' ? -MATE : 0;
+        } else {
+          const r = engine.search(game, { timeMs: e.data.timeMs ?? 250, depth: e.data.depth ?? 14, analysis: true });
+          score = game.turn === 0 ? r.score : -r.score;
+          bestMove = r.move == null ? null : game.uci(r.move);
+        }
+        evals.push(score);
+        best.push(bestMove);
+        self.postMessage({ id, type: 'info', i, total, score, best: bestMove });
+        if (i < moves.length) {
+          const m = game.parseMove(moves[i]);
+          if (m === null) throw new Error(`Bad move ${moves[i]}`);
+          game.makeMove(m);
+        }
+      }
+      self.postMessage({ id, type: 'done', evals, best });
       return;
     }
     if (type === 'analyze') {
