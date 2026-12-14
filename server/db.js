@@ -131,6 +131,36 @@ export function openDb(file) {
       value TEXT NOT NULL
     );
   `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS tournaments (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      initial_ms INTEGER NOT NULL,
+      increment_ms INTEGER NOT NULL,
+      rated INTEGER NOT NULL DEFAULT 1,
+      starts_at INTEGER NOT NULL,
+      ends_at INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'upcoming',
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS tournaments_status ON tournaments(status, starts_at);
+    CREATE TABLE IF NOT EXISTS tournament_players (
+      tournament_id TEXT NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      score INTEGER NOT NULL DEFAULT 0,
+      games INTEGER NOT NULL DEFAULT 0,
+      wins INTEGER NOT NULL DEFAULT 0,
+      draws INTEGER NOT NULL DEFAULT 0,
+      losses INTEGER NOT NULL DEFAULT 0,
+      streak INTEGER NOT NULL DEFAULT 0,
+      sheet TEXT NOT NULL DEFAULT '',
+      withdrawn INTEGER NOT NULL DEFAULT 0,
+      joined_at INTEGER NOT NULL,
+      PRIMARY KEY (tournament_id, user_id)
+    );
+  `);
   migrate(db);
   return db;
 }
@@ -145,6 +175,15 @@ function migrate(db) {
   add('assist', 'INTEGER NOT NULL DEFAULT 0');
   add('muted', 'INTEGER NOT NULL DEFAULT 0');
   add('notif_seen', 'INTEGER NOT NULL DEFAULT 0');
+  add('cosmetics', "TEXT NOT NULL DEFAULT '{}'");
+  if (!cols.has('games_played')) {
+    add('games_played', 'INTEGER NOT NULL DEFAULT 0');
+    db.exec(`UPDATE users SET games_played = (SELECT COUNT(*) FROM games g
+      WHERE (g.white_id = users.id OR g.black_id = users.id) AND g.status = 'ended')`);
+  }
+  const gcols = new Set(db.prepare('PRAGMA table_info(games)').all().map((c) => c.name));
+  if (!gcols.has('tournament_id')) db.exec('ALTER TABLE games ADD COLUMN tournament_id TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS games_tournament ON games(tournament_id)');
   if (!cols.has('placed')) {
     add('placed', 'INTEGER NOT NULL DEFAULT 0');
     // Players who already have rated games keep the rating they earned.

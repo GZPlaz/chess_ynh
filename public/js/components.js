@@ -1,4 +1,4 @@
-import { html, el, avatar, formatClock, icon, modal, CATEGORY_NAMES } from './dom.js';
+import { html, el, avatar, nameTag, formatClock, icon, modal, CATEGORY_NAMES } from './dom.js';
 import { pieceUrl } from './pieces.js';
 import { sound } from './sound.js';
 
@@ -22,11 +22,11 @@ export class PlayerBar {
     this.lowWarned = false;
   }
 
-  setPlayer({ username, rating, ratingDiff, bot, botColor, provisional }) {
-    this.root.querySelector('.pav').innerHTML = String(avatar(username, 36, bot ? { color: botColor } : null));
+  setPlayer({ username, rating, ratingDiff, bot, botColor, provisional, look }) {
+    this.root.querySelector('.pav').innerHTML = String(avatar(username, 36, bot ? { color: botColor } : null, bot ? null : look));
     const nameHtml = bot
       ? html`<span class="pname">${username}</span>`
-      : html`<a class="pname" href="/u/${username}">${username}</a>`;
+      : nameTag(username, look, { cls: 'pname' });
     const diff = ratingDiff == null ? '' : html`<span class="pdiff ${ratingDiff >= 0 ? 'up' : 'down'}">${ratingDiff >= 0 ? '+' : ''}${ratingDiff}</span>`;
     this.top.innerHTML = String(html`${nameHtml}${rating ? html`<span class="prating num">(${rating}${provisional ? '?' : ''})</span>` : ''}${diff}`);
   }
@@ -171,7 +171,7 @@ export function showResult({ result, reason, you, white, black, category, rating
   const d = describeResult(result, reason, you);
   const winner = result === '1-0' ? 'w' : result === '0-1' ? 'b' : null;
   const face = (p, c) => html`<div class="face${winner === c ? ' won' : ''}">
-    ${avatar(p.username, 56, p.bot ? { color: p.botColor } : null)}<span>${p.username}</span></div>`;
+    ${avatar(p.username, 56, p.bot ? { color: p.botColor } : null, p.bot ? null : p.look)}<span>${p.bot ? p.username : nameTag(p.username, p.look, { link: false })}</span></div>`;
   const myDiff = you ? (you === 'w' ? white.ratingDiff : black.ratingDiff) : null;
   const box = el(html`<div class="result-modal">
     <h2>${d.title}</h2>

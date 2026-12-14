@@ -1,5 +1,5 @@
 import { get, patch } from '../api.js';
-import { html, el, icon, avatar, timeAgo, tcLabel, toast, CATEGORY_NAMES } from '../dom.js';
+import { html, el, icon, avatar, nameTag, timeAgo, tcLabel, toast, CATEGORY_NAMES } from '../dom.js';
 import { store, navigate, isStaff } from '../app.js';
 import { openReport } from '../report.js';
 
@@ -16,7 +16,7 @@ export function gameRow(g) {
   return html`<tr class="click" data-id="${g.id}">
     <td style="width:34px"><span class="res res-${res[0]}" title="${g.result}">${res[1]}</span></td>
     <td>${opp.bot ? html`<span class="who">${avatar(opp.username, 24, { color: '#5b7f9a' })} ${opp.username}</span>`
-      : html`<a class="who" href="/u/${opp.username}">${avatar(opp.username, 24)} ${opp.username}</a>`}
+      : html`<span class="who">${avatar(opp.username, 24, null, opp.look)} ${nameTag(opp.username, opp.look)}</span>`}
       <span class="faint small num">${opp.rating ?? ''}</span></td>
     <td class="small muted">${icon(g.category === 'computer' ? 'computer' : g.category, 15)} ${tcLabel(g.initialMs, g.incrementMs)}${g.rated ? '' : html` <span class="faint">· casual</span>`}</td>
     <td class="small muted num">${g.moves} moves</td>
@@ -39,11 +39,11 @@ export default async function profile(root, { name }) {
   const pct = (n) => (s.total ? (n / s.total) * 100 : 0);
 
   const page = el(html`<div class="page">
-    <div class="profile-head">
-      ${avatar(p.username, 76)}
+    <div class="profile-head pbanner pbanner-${p.look?.banner || 'plain'}">
+      ${avatar(p.username, 76, null, p.look)}
       <div class="grow">
-        <h1>${p.username}${ROLE_LABELS[p.role] ? html` <span class="role-badge role-${p.role}">${ROLE_LABELS[p.role]}</span>` : ''}</h1>
-        <div class="muted small">Joined ${new Date(p.createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}
+        <h1>${nameTag(p.username, p.look, { link: false, tag: false })}${ROLE_LABELS[p.role] ? html` <span class="staff-tag staff-tag-lg tag-${p.role}">${ROLE_LABELS[p.role]}</span>` : ''}</h1>
+        <div class="muted small"><span class="level-chip" title="${p.gamesPlayed} games finished">Level ${p.level}</span> · Joined ${new Date(p.createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}
           ${p.online ? html` · <span style="color:var(--green)">online</span>` : ''}
           ${p.playingNow ? html` · <a href="/game/${p.playingNow}">playing now, watch</a>` : ''}</div>
         <div class="bio" style="margin-top:8px"></div>
@@ -86,7 +86,7 @@ export default async function profile(root, { name }) {
           <hr>
           <div class="row between small"><span class="muted">${icon('computer', 15)} Games against bots</span><span class="num">${p.botStats.wins} won of ${p.botStats.total}</span></div>
         </div>
-        ${mine ? html`<a class="btn btn-block" href="/settings">${icon('gear')} Settings</a>` : ''}
+        ${mine ? html`<a class="btn btn-block" href="/customize">${icon('star', 16)} Customise profile</a><a class="btn btn-block" href="/settings">${icon('gear')} Settings</a>` : ''}
         ${isStaff(store.me) && !mine ? html`<a class="btn btn-block" href="/mod?user=${encodeURIComponent(p.username)}">${icon('shield')} Open in moderation</a>` : ''}
         ${store.me && !mine && !p.banned ? html`<button class="btn btn-ghost btn-block btn-report" data-report>${icon('report', 16)} Report ${p.username}</button>` : ''}
       </div>

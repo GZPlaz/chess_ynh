@@ -13,6 +13,8 @@ import { GameManager } from './games.js';
 import { Lobby } from './lobby.js';
 import { Site } from './site.js';
 import { Placement } from './placement.js';
+import { Tournaments } from './tournaments.js';
+import { levelFor } from '../shared/cosmetics.js';
 import { getRatings } from './ratings.js';
 import { BOTS } from '../shared/bots.js';
 import { Chess } from '../shared/chess.js';
@@ -83,6 +85,7 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
         if (g.white) notifyUser(g.white.id, 'paired', { gameId: g.id });
         if (g.black) notifyUser(g.black.id, 'paired', { gameId: g.id });
       }
+      if (kind === 'ended') tournaments?.onGameEnded(g);
     },
     // A player's first rated game sets their starting rating.
     onRated(userId, info) {
@@ -112,6 +115,12 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
     },
   });
   const site = new Site(db, mod, { broadcast: broadcastAll, notifyUser });
+  const tournaments = new Tournaments(db, games, lobby, mod, {
+    notifyUser,
+    isOnline: (uid) => userStreams.has(uid),
+    maintenance: () => site.maintenance(),
+    announce: (actor, n) => site.send(actor, n),
+  });
 
   // ------------------------------------------------------------- helpers
 
@@ -139,6 +148,7 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
         openReports: mod.openReportCount(user),
         unread: site.unreadCount(user),
         placed: !!db.prepare('SELECT placed FROM users WHERE id = ?').get(user.id)?.placed,
+        look: games.looks.of(user.id),
       },
     };
   }
@@ -239,7 +249,7 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
 
   // profiles
   route('GET', '/api/users/:name', (ctx) => {
-    const row = db.prepare('SELECT id, username, bio, created_at, role, banned_at FROM users WHERE username = ?').get(ctx.params.name);
+    const row = db.prepare('SELECT id, username, bio, created_at, role, banned_at, games_played FROM users WHERE username = ?').get(ctx.params.name);
     if (!row) throw new HttpError(404, 'No player by that name.');
     const stats = db.prepare(`
       SELECT
@@ -271,6 +281,9 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
       online: userStreams.has(row.id),
       role: row.role,
       banned: !!row.banned_at,
+      look: games.looks.of(row.id),
+      gamesPlayed: row.games_played,
+      level: levelFor(row.games_played).level,
     };
   });
 
@@ -293,9 +306,9 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
     const cat = ctx.query.get('category') || 'blitz';
     if (!CATEGORIES.includes(cat)) throw new HttpError(400, 'Unknown category');
     const rows = db.prepare(`
-      SELECT u.username, r.rating, r.games, r.peak FROM ratings r JOIN users u ON u.id = r.user_id
+      SELECT u.id, u.username, r.rating, r.games, r.peak FROM ratings r JOIN users u ON u.id = r.user_id
       WHERE r.category = ? AND r.games > 0 AND u.banned_at IS NULL ORDER BY r.rating DESC, r.games DESC LIMIT 100`).all(cat);
-    return { category: cat, players: rows };
+    return { category: cat, players: rows.map(({ id, ...r }) => ({ ...r, look: games.looks.of(id) })) };
   });
 
   route('GET', '/api/stats', () => {
@@ -483,6 +496,20 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
   route('POST', '/api/admin/notifications', async (ctx) => ({ notification: site.send(ctx.user, await ctx.body()) }));
   route('DELETE', '/api/admin/notifications/:id', (ctx) => { site.removeNotification(ctx.user, ctx.params.id); return { ok: true }; });
 
+  // profile cosmetics
+  route('GET', '/api/me/cosmetics', (ctx) => games.looks.mine(requireUser(ctx).id));
+  route('POST', '/api/me/cosmetics', async (ctx) => games.looks.set(requireUser(ctx).id, await ctx.body()));
+
+  // tournaments
+  route('GET', '/api/tournaments', () => tournaments.list());
+  route('POST', '/api/tournaments', async (ctx) => ({ tournament: tournaments.create(requireUser(ctx), await ctx.body()) }));
+  route('GET', '/api/tournaments/:id', (ctx) => tournaments.detail(ctx.params.id, ctx.user));
+  route('POST', '/api/tournaments/:id/join', (ctx) => tournaments.join(requireUser(ctx), ctx.params.id));
+  route('POST', '/api/tournaments/:id/withdraw', (ctx) => tournaments.withdraw(requireUser(ctx), ctx.params.id));
+  route('POST', '/api/tournaments/:id/ready', (ctx) => ({ ready: tournaments.markReady(requireUser(ctx), ctx.params.id) }));
+  route('POST', '/api/tournaments/:id/start', (ctx) => { tournaments.startNow(ctx.user, ctx.params.id); return { ok: true }; });
+  route('POST', '/api/tournaments/:id/cancel', (ctx) => { tournaments.cancel(ctx.user, ctx.params.id); return { ok: true }; });
+
   route('GET', '/api/events', (ctx) => {
     openStream(ctx.req, ctx.res);
     ctx.streaming = true;
@@ -624,6 +651,7 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
   server.on('close', () => {
     games.shutdown();
     placement.close();
+    tournaments.stop();
     for (const set of userStreams.values()) for (const r of set) r.end();
     for (const r of anonStreams) r.end();
     db.close();
@@ -646,5 +674,5 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
     for (const r of anonStreams) r.end();
   };
 
-  return { server, db, games, lobby, mod, site, placement, sweep: sweepOld };
+  return { server, db, games, lobby, mod, site, placement, tournaments, sweep: sweepOld };
 }

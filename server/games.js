@@ -6,6 +6,7 @@ import { getBot } from '../shared/bots.js';
 import { HttpError, randomId, categoryFor } from './util.js';
 import { transaction } from './db.js';
 import { eloChange, getRating, setRating } from './ratings.js';
+import { Looks } from './looks.js';
 
 export const FIRST_MOVE_MS = 30000;
 const KEEP_ENDED_MS = 20 * 60000;
@@ -20,6 +21,7 @@ export class GameManager {
     this.live = new Map(); // id -> game
     this.watchers = new Map(); // id -> Set<{res, userId}>
     this.userCache = new Map();
+    this.looks = new Looks(db);
     this.loadActive();
   }
 
@@ -59,6 +61,7 @@ export class GameManager {
       rematchId: null,
       createdAt: row.created_at,
       endedAt: row.ended_at,
+      tournamentId: row.tournament_id ?? null,
       timer: null,
     };
     return g;
@@ -92,7 +95,7 @@ export class GameManager {
 
   // ----------------------------------------------------------- creating
 
-  create({ whiteId, blackId, initialMs, incrementMs, rated }) {
+  create({ whiteId, blackId, initialMs, incrementMs, rated, tournamentId = null }) {
     const now = this.now();
     const category = categoryFor(initialMs, incrementMs);
     const wr = getRating(this.db, whiteId, category).rating;
@@ -101,9 +104,9 @@ export class GameManager {
     do { id = randomId(8); } while (this.db.prepare('SELECT 1 FROM games WHERE id = ?').get(id));
     this.db.prepare(`
       INSERT INTO games (id, white_id, black_id, initial_ms, increment_ms, rated, category, status,
-                         white_ms, black_ms, last_move_at, white_rating, black_rating, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)
-    `).run(id, whiteId, blackId, initialMs, incrementMs, rated ? 1 : 0, category, initialMs, initialMs, now, wr, br, now);
+                         white_ms, black_ms, last_move_at, white_rating, black_rating, created_at, tournament_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, whiteId, blackId, initialMs, incrementMs, rated ? 1 : 0, category, initialMs, initialMs, now, wr, br, now, tournamentId);
     const g = this.rowToGame(this.db.prepare('SELECT * FROM games WHERE id = ?').get(id));
     this.live.set(id, g);
     this.schedule(g);
@@ -155,6 +158,7 @@ export class GameManager {
         VALUES (?, ?, ?, ?, ?, ?, ?, 'computer', ?, 'ended', ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(id, w ? user.id : null, w ? null : user.id, bot.id, im, inc, isRated ? 1 : 0,
         moves.join(' '), result, reason, w ? ur : bot.rating, w ? bot.rating : ur, w ? diff : null, w ? null : diff, now, now);
+      this.db.prepare('UPDATE users SET games_played = games_played + 1 WHERE id = ?').run(user.id);
     });
     if (isRated) {
       const s = result === '1/2-1/2' ? 0.5 : (result === '1-0') === (color === 'w') ? 1 : 0;
@@ -182,7 +186,7 @@ export class GameManager {
 
   playerView(g, color) {
     const p = color === 'w' ? g.white : g.black;
-    if (p) return { username: p.username, rating: g.ratings[color], ratingDiff: g.ratingDiff[color] ?? null };
+    if (p) return { username: p.username, rating: g.ratings[color], ratingDiff: g.ratingDiff[color] ?? null, look: this.looks.of(p.id) };
     if (g.bot) return { username: g.bot.name, rating: g.bot.rating, bot: g.bot.id, ratingDiff: null };
     return { username: '?', rating: null, ratingDiff: null };
   }
@@ -213,6 +217,7 @@ export class GameManager {
       rematchId: g.rematchId,
       createdAt: g.createdAt,
       endedAt: g.endedAt,
+      tournamentId: g.tournamentId,
     };
   }
 
@@ -221,7 +226,7 @@ export class GameManager {
     const side = (id, rating, diff, isWhite) => {
       if (id != null) {
         const u = this.userInfo(id);
-        return { username: u.username, rating, ratingDiff: diff };
+        return { username: u.username, rating, ratingDiff: diff, look: this.looks.of(id) };
       }
       if (bot && ((isWhite && row.white_id == null) || (!isWhite && row.black_id == null))) {
         return { username: bot.name, rating: bot.rating, bot: bot.id, ratingDiff: null };
@@ -376,6 +381,7 @@ export class GameManager {
     if (g.status === 'active') throw new HttpError(409, 'The game is still going.');
     if (g.status === 'cancelled') throw new HttpError(409, 'This game was cancelled.');
     if (g.bot) throw new HttpError(400, 'Not a live game.');
+    if (g.tournamentId) throw new HttpError(409, 'Tournament games have no rematch: head back to the tournament.');
     if (g.rematchId) return g.rematchId;
     const paused = this.maintenance();
     if (paused) throw new HttpError(503, `New games are paused: ${paused}`);
@@ -403,13 +409,14 @@ export class GameManager {
     if (!clean) return;
     const at = this.now();
     this.db.prepare('INSERT INTO chat (game_id, user_id, text, at) VALUES (?, ?, ?, ?)').run(g.id, user.id, clean, at);
-    this.sendTo(g.id, 'chat', { username: user.username, text: clean, at }, (w) => this.colorOf(g, w.userId) !== null);
+    this.sendTo(g.id, 'chat', { username: user.username, text: clean, at, look: this.looks.of(user.id) }, (w) => this.colorOf(g, w.userId) !== null);
   }
 
   chatHistory(g) {
     return this.db.prepare(`
-      SELECT u.username, c.text, c.at FROM chat c JOIN users u ON u.id = c.user_id
-      WHERE c.game_id = ? ORDER BY c.id DESC LIMIT 100`).all(g.id).reverse();
+      SELECT u.id, u.username, c.text, c.at FROM chat c JOIN users u ON u.id = c.user_id
+      WHERE c.game_id = ? ORDER BY c.id DESC LIMIT 100`).all(g.id).reverse()
+      .map((r) => ({ username: r.username, text: r.text, at: r.at, look: this.looks.of(r.id) }));
   }
 
   end(g, result, reason, aborted = false) {
@@ -431,6 +438,9 @@ export class GameManager {
         setRating(this.db, g.white.id, g.category, Math.max(100, wr.rating + dw), g.id, now);
         setRating(this.db, g.black.id, g.category, Math.max(100, br.rating + db), g.id, now);
         g.ratingDiff = { w: dw, b: db };
+      }
+      if (!aborted) {
+        for (const p of [g.white, g.black]) if (p) this.db.prepare('UPDATE users SET games_played = games_played + 1 WHERE id = ?').run(p.id);
       }
       this.persist(g);
     });

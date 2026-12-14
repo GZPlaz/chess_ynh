@@ -75,14 +75,37 @@ export function modal(content, { onClose, dismissable = true, className = '' } =
 
 // ----------------------------------------------------------------- misc
 
-export function avatar(name, size = 40, bot = null) {
+const AVATAR_COLORS = {
+  walnut: '#8a6f4e', moss: '#5f7a5a', slate: '#5a6676', plum: '#7a4f72', teal: '#2f7a78',
+  crimson: '#9a3838', midnight: '#26315a',
+};
+
+// look: the player's cosmetics from the server ({ avatar, frame, ... }).
+export function avatar(name, size = 40, bot = null, look = null) {
   const s = String(name || '?');
   let h = 0;
   for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   const palette = ['#8a6f4e', '#5f7a5a', '#6a6f8f', '#8f5f5f', '#4f7c80', '#7d6a8f', '#8c7a46', '#5d6b55'];
-  const bg = bot?.color || palette[h % palette.length];
+  const bg = bot?.color || AVATAR_COLORS[look?.avatar] || palette[h % palette.length];
   const letters = s.replace(/^The /, '').slice(0, 1).toUpperCase();
-  return html`<span class="avatar${bot ? ' avatar-bot' : ''}" style="--av-size:${size}px;--av-bg:${bg}">${letters}</span>`;
+  const cls = ['avatar'];
+  if (bot) cls.push('avatar-bot');
+  if (look?.avatar && !AVATAR_COLORS[look.avatar]) cls.push(`av-${look.avatar}`);
+  if (look?.frame) cls.push('framed', `frame-${look.frame}`);
+  return html`<span class="${cls.join(' ')}" style="--av-size:${size}px;--av-bg:${bg}">${letters}</span>`;
+}
+
+const FLAIRS = { pawn: '♟', knight: '♞', bishop: '♝', rook: '♜', queen: '♛', king: '♚', crown: '♔', star: '✦' };
+const TAGS = { mod: 'Mod', admin: 'Admin', owner: 'Owner' };
+
+// A player's name with their colour, flair and staff tag. link: make it a profile link.
+export function nameTag(name, look = null, { link = true, tag = true, cls = '' } = {}) {
+  const n = String(name ?? '?');
+  const color = look?.nameColor ? ` nc nc-${look.nameColor}` : '';
+  const inner = html`<span class="uname${color}" data-text="${n}">${n}</span>${look?.flair && FLAIRS[look.flair] ? html`<span class="flair flair-${look.flair}" title="${look.flair}">${FLAIRS[look.flair]}</span>` : ''}${tag && look?.role && TAGS[look.role] ? html`<span class="staff-tag tag-${look.role}">${TAGS[look.role]}</span>` : ''}`;
+  return link && n !== '?' && n !== '(deleted)'
+    ? html`<a class="name-tag ${cls}" href="/u/${n}">${inner}</a>`
+    : html`<span class="name-tag ${cls}">${inner}</span>`;
 }
 
 export function timeAgo(ts) {
@@ -118,6 +141,7 @@ const ICONS = {
   bullet: '<path d="M3 13.5l7.5-7.5 3.5 3.5L6.5 17z"/><path d="M10.5 6l2.2-2.2a2.5 2.5 0 0 1 3.5 3.5L14 9.5"/>',
   blitz: '<path d="M11.5 2.5L4.5 11h5l-1 6.5 7-8.5h-5z"/>',
   rapid: '<circle cx="10" cy="11" r="6.5"/><path d="M10 7.5V11l2.5 1.5M8 2.5h4"/>',
+  star: '<path d="M10 2.5l2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5L2.8 7.8l5-.7z"/>',
   bell: '<path d="M5 14V9a5 5 0 0 1 10 0v5l1.5 1.5h-13z"/><path d="M8.5 17.5a1.6 1.6 0 0 0 3 0"/>',
   power: '<path d="M10 2.5V10"/><path d="M6 5a6.5 6.5 0 1 0 8 0"/>',
   megaphone: '<path d="M3 8.5v3h3l7 4v-11l-7 4z"/><path d="M6 11.5l1.2 4.5h2.3L8.6 12.3"/><path d="M16 8a3 3 0 0 1 0 4"/>',

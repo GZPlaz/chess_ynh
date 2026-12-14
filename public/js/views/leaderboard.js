@@ -1,6 +1,6 @@
 import { settings } from '../settings.js';
 import { get } from '../api.js';
-import { html, el, icon, avatar, CATEGORY_NAMES } from '../dom.js';
+import { html, el, icon, avatar, nameTag, CATEGORY_NAMES } from '../dom.js';
 import { store } from '../app.js';
 
 export default function leaderboard(root, { query }) {
@@ -19,7 +19,7 @@ export default function leaderboard(root, { query }) {
     if (!players.length) { tbody.innerHTML = '<tr><td colspan="5" class="faint">Nobody has finished a rated game at this speed yet. Be the first.</td></tr>'; return; }
     tbody.innerHTML = String(html`${players.map((p, i) => html`<tr${p.username === store.me?.username ? html` style="background:#2f2a1f"` : ''}>
       <td class="num faint">${i + 1}</td>
-      <td><a class="who" href="/u/${p.username}">${avatar(p.username, 28)} ${p.username}</a></td>
+      <td><span class="who">${avatar(p.username, 28, null, p.look)} ${nameTag(p.username, p.look)}</span></td>
       <td class="r num"><b>${p.rating}</b>${p.games < 10 ? html`<span class="faint">?</span>` : ''}</td>
       <td class="r num muted">${p.games}</td>
       <td class="r num faint">${p.peak}</td></tr>`)}`);

@@ -19,7 +19,7 @@ export class Lobby {
 
   publicSeeks() {
     return [...this.seeks.values()].map((s) => ({
-      id: s.id, username: s.username, rating: s.rating, tc: s.tc, rated: s.rated, category: s.category, createdAt: s.createdAt,
+      id: s.id, username: s.username, look: this.games.looks?.of(s.userId) ?? null, rating: s.rating, tc: s.tc, rated: s.rated, category: s.category, createdAt: s.createdAt,
     }));
   }
 

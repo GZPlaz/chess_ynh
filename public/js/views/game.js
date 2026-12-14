@@ -1,7 +1,7 @@
 // Live game against a person (also used to watch and to replay finished games).
 
 import { get, post, stream } from '../api.js';
-import { html, el, icon, toast, tcLabel, CATEGORY_NAMES } from '../dom.js';
+import { html, el, icon, nameTag, toast, tcLabel, CATEGORY_NAMES } from '../dom.js';
 import { Chess, START_FEN } from '/shared/chess.js';
 import { Board } from '../board.js';
 import { PlayerBar, MoveList, navButtons, showResult, describeResult, gameShell, frameOf } from '../components.js';
@@ -52,6 +52,7 @@ export default async function gameView(root, { id }) {
     <div class="panel-head row between">
       <div>
         <div class="title">${icon(s.category === 'computer' ? 'computer' : s.category)} ${s.rated ? 'Rated' : 'Casual'} ${catName}</div>
+        ${s.tournamentId ? html`<div class="small"><a href="/tournament/${s.tournamentId}">${icon('trophy', 13)} Tournament game</a></div>` : ''}
         <div class="small faint">${tcLabel(s.initialMs, s.incrementMs)} · ${new Date(s.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</div>
       </div>
       <div class="row" style="gap:2px">
@@ -125,7 +126,7 @@ export default async function gameView(root, { id }) {
     try { await post(`/api/games/${id}/chat`, { text }); } catch (err) { toast(err.message, 'error'); }
   };
   function addChat(m) {
-    chatLog.append(el(html`<div class="msg"><b>${m.username}</b>${m.text}</div>`));
+    chatLog.append(el(html`<div class="msg"><b>${nameTag(m.username, m.look, { link: false })}</b>${m.text}</div>`));
     chatLog.scrollTop = chatLog.scrollHeight;
     if (tab !== 'chat' && m.username !== store.me?.username) {
       unread++;
@@ -225,7 +226,9 @@ export default async function gameView(root, { id }) {
         parts.push(html`<button class="btn btn-danger" data-a="resign" title="Resign">${icon('flag')} ${resignArmed ? 'Sure?' : 'Resign'}</button>`);
       }
     }
-    if (you && !active && !isBotGame && s.status !== 'cancelled') {
+    if (you && !active && s.tournamentId && s.status !== 'cancelled') {
+      parts.push(html`<a class="btn btn-primary" href="/tournament/${s.tournamentId}">${icon('trophy')} Back to tournament</a>`);
+    } else if (you && !active && !isBotGame && s.status !== 'cancelled') {
       if (s.rematchOffer && s.rematchOffer !== you) parts.push(html`<button class="btn btn-green" data-a="rematch">Accept rematch</button>`);
       else parts.push(html`<button class="btn btn-primary" data-a="rematch" ${s.rematchOffer === you ? 'disabled' : ''}>${s.rematchOffer === you ? 'Rematch sent' : 'Rematch'}</button>`);
       parts.push(html`<a class="btn" href="/play">New game</a>`);
@@ -373,6 +376,7 @@ export default async function gameView(root, { id }) {
     }
   }
 
+  let backTimer = null;
   function onEnded() {
     premove = null;
     board.setPremove(null);
@@ -384,11 +388,18 @@ export default async function gameView(root, { id }) {
     }
     refreshMe().catch(() => {});
     const buttons = [];
-    if (you && s.status !== 'cancelled') {
+    if (you && s.tournamentId && s.status !== 'cancelled') {
+      // Arena: straight back to the tournament for the next pairing.
+      const back = () => navigate(`/tournament/${s.tournamentId}`);
+      buttons.push({ label: 'Next tournament game', primary: true, onClick: back });
+      buttons.push({ label: 'Full review', onClick: () => navigate(`/analysis?game=${id}`) });
+      toast('Back to the tournament in a few seconds…', 'info', 6000);
+      backTimer = setTimeout(() => { if (location.pathname === `/game/${id}`) { document.querySelectorAll('.modal-back').forEach((m) => m.remove()); back(); } }, 7000);
+    } else if (you && s.status !== 'cancelled') {
       buttons.push({ label: 'Rematch', primary: true, onClick: () => post(`/api/games/${id}/rematch`).then((r) => applyState(r.game)).catch((e) => toast(e.message, 'error')) });
       buttons.push({ label: 'New game', onClick: () => navigate('/play') });
     }
-    buttons.push({ label: 'Full review', onClick: () => navigate(`/analysis?game=${id}`) });
+    if (!(you && s.tournamentId && s.status !== 'cancelled')) buttons.push({ label: 'Full review', onClick: () => navigate(`/analysis?game=${id}`) });
     const rv = startReview();
     setTimeout(() => showResult({
       review: rv,
@@ -415,6 +426,7 @@ export default async function gameView(root, { id }) {
   document.title = `${s.white.username} vs ${s.black.username} · Rookery`;
 
   return () => {
+    clearTimeout(backTimer);
     clearInterval(tick);
     closeStream?.();
     review?.destroy();

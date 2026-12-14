@@ -1,5 +1,5 @@
 import { get, post, stream } from './api.js';
-import { html, raw, el, icon, avatar, toast, modal, timeAgo, CATEGORY_NAMES } from './dom.js';
+import { html, raw, el, icon, avatar, nameTag, toast, modal, timeAgo, CATEGORY_NAMES } from './dom.js';
 import { applyTheme, settings } from './settings.js';
 import { sound } from './sound.js';
 
@@ -59,6 +59,13 @@ function connectEvents() {
       toast(html`${icon('bell', 15)} <b>${n.title}</b>${n.body ? html`<br><span class="toast-sub">${n.body.length > 120 ? n.body.slice(0, 117) + '…' : n.body}</span>` : ''}`, 'info', 6000);
     },
     site: (data) => { setSite(data); },
+    tournament: (t) => {
+      if (!t.started) return;
+      sound.notify();
+      if (location.pathname !== `/tournament/${t.id}`) {
+        toast(html`${icon('trophy', 15)} <b>${t.name}</b> has started. <a href="/tournament/${t.id}">Go to the tournament →</a>`, 'info', 9000);
+      }
+    },
     // The engine has looked at this player's first rated game.
     placed: (p) => {
       refreshMe().catch(() => {});
@@ -190,6 +197,9 @@ const routes = [
   [/^\/signup$/, () => import('./views/auth.js'), { mode: 'signup' }],
   [/^\/settings$/, () => import('./views/settings.js')],
   [/^\/mod$/, () => import('./views/mod.js')],
+  [/^\/customize$/, () => import('./views/customize.js')],
+  [/^\/tournaments$/, () => import('./views/tournaments.js')],
+  [/^\/tournament\/(?<id>[A-Za-z0-9]+)$/, () => import('./views/tournament.js')],
 ];
 
 let main;
@@ -256,6 +266,7 @@ function renderNav() {
       ${link('/computer', 'Computer')}
       ${link('/analysis', 'Analysis')}
       ${link('/watch', 'Watch')}
+      ${link('/tournaments', 'Tournaments')}
       ${link('/leaderboard', 'Leaderboard')}
     </nav>
     <div class="nav-spacer"></div>
@@ -265,8 +276,8 @@ function renderNav() {
           ${icon('bell', 20)}${me.unread ? html`<span class="badge num">${me.unread > 9 ? '9+' : me.unread}</span>` : ''}
         </button>
         <button class="who" aria-haspopup="true">
-          ${avatar(me.username, 30)}
-          <span class="name">${me.username}</span>
+          ${avatar(me.username, 30, null, me.look)}
+          <span class="name">${nameTag(me.username, me.look, { link: false, tag: false })}</span>
           <span class="r num" title="${CATEGORY_NAMES[shownCat]} rating (change it in Settings)">${icon(shownCat, 13)}${me.ratings[shownCat].rating}</span>
         </button>` : html`
         <a class="btn btn-ghost btn-sm" href="/login">Log in</a>
@@ -297,6 +308,7 @@ function toggleMenu(parent) {
   const me = store.me;
   menuEl = el(html`<div class="menu">
     <a href="/u/${me.username}">${icon('chart')} Profile &amp; games</a>
+    <a href="/customize">${icon('star')} Customise</a>
     <a href="/settings">${icon('gear')} Settings</a>
     ${isStaff(me) ? html`<a href="/mod">${icon('shield')} Moderation${me.openReports ? html` <span class="count">${me.openReports}</span>` : ''}</a>` : ''}
     <hr>

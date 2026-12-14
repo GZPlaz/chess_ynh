@@ -1,5 +1,5 @@
 import { post, del } from '../api.js';
-import { html, el, icon, avatar, toast, modal, CATEGORY_NAMES } from '../dom.js';
+import { html, el, icon, avatar, nameTag, toast, modal, CATEGORY_NAMES } from '../dom.js';
 import { store, navigate } from '../app.js';
 import { sound } from '../sound.js';
 
@@ -120,7 +120,7 @@ export default async function play(root, { query }) {
     const list = store.seeks || [];
     if (!list.length) { tbody.innerHTML = '<tr><td class="faint">No one is waiting right now. Pick a time control and others will see you here.</td></tr>'; return; }
     tbody.innerHTML = String(html`${list.map((s) => html`<tr>
-      <td><span class="who">${avatar(s.username, 26)} ${s.username}</span></td>
+      <td><span class="who">${avatar(s.username, 26, null, s.look)} ${nameTag(s.username, s.look, { link: false })}</span></td>
       <td class="num">${s.rating}</td>
       <td class="num">${s.tc.replace('+', ' + ')}<div class="faint small">${s.rated ? 'rated' : 'casual'}</div></td>
       <td class="r">${s.username === store.me.username ? html`<span class="faint small">you</span>` : html`<button class="btn btn-sm btn-green" data-accept="${s.id}">Play</button>`}</td>

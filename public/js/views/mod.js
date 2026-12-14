@@ -584,6 +584,9 @@ export default async function modView(root, { query }) {
       case 'close-all': return html`<span class="act act-bad">closed all games</span> <span class="small muted">${plural(d.closed, 'game')}, “${d.reason}”</span>`;
       case 'maintenance-on': return html`<span class="act act-bad">paused new games</span>${d.message ? html` <span class="small muted">“${d.message}”</span>` : ''}`;
       case 'maintenance-off': return html`<span class="act">opened games again</span>`;
+      case 'tournament-create': return html`<span class="act">created the tournament</span> <a class="small" href="/tournament/${d.id}">${d.name}</a>`;
+      case 'tournament-start': return html`<span class="act">started the tournament</span> <a class="small" href="/tournament/${d.id}">${d.name}</a> <span class="small muted">early</span>`;
+      case 'tournament-cancel': return html`<span class="act act-bad">cancelled the tournament</span> <a class="small" href="/tournament/${d.id}">${d.name}</a>`;
       case 'assist': return html`<span class="act">${d.enabled ? 'turned on' : 'turned off'} engine assist for</span>`;
       default: return a.action;
     }
