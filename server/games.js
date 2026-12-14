@@ -11,10 +11,12 @@ export const FIRST_MOVE_MS = 30000;
 const KEEP_ENDED_MS = 20 * 60000;
 
 export class GameManager {
-  constructor(db, { now = () => Date.now(), onGameEvent = () => {} } = {}) {
+  constructor(db, { now = () => Date.now(), onGameEvent = () => {}, onRated = () => {} } = {}) {
     this.db = db;
     this.now = now;
     this.onGameEvent = onGameEvent;
+    this.onRated = onRated;
+    this.maintenance = () => null; // set by the app: a message while new games are paused // (userId, {gameId, moves, color, score}) after each rated game
     this.live = new Map(); // id -> game
     this.watchers = new Map(); // id -> Set<{res, userId}>
     this.userCache = new Map();
@@ -154,6 +156,10 @@ export class GameManager {
       `).run(id, w ? user.id : null, w ? null : user.id, bot.id, im, inc, isRated ? 1 : 0,
         moves.join(' '), result, reason, w ? ur : bot.rating, w ? bot.rating : ur, w ? diff : null, w ? null : diff, now, now);
     });
+    if (isRated) {
+      const s = result === '1/2-1/2' ? 0.5 : (result === '1-0') === (color === 'w') ? 1 : 0;
+      this.onRated(user.id, { gameId: id, moves: moves.slice(), color, score: s });
+    }
     return { id, rated: isRated, ratingDiff: diff, rating: isRated ? Math.max(100, mine.rating + diff) : null };
   }
 
@@ -371,6 +377,8 @@ export class GameManager {
     if (g.status === 'cancelled') throw new HttpError(409, 'This game was cancelled.');
     if (g.bot) throw new HttpError(400, 'Not a live game.');
     if (g.rematchId) return g.rematchId;
+    const paused = this.maintenance();
+    if (paused) throw new HttpError(503, `New games are paused: ${paused}`);
     if (!this.live.has(g.id)) throw new HttpError(409, 'This game is too old for a rematch.');
     if (g.rematchOffer && g.rematchOffer !== color) {
       const ng = this.create({
@@ -428,10 +436,43 @@ export class GameManager {
     });
     this.broadcast(g);
     this.onGameEvent('ended', g);
+    if (g.rated && !aborted && g.white && g.black) {
+      const s = result === '1-0' ? 1 : result === '0-1' ? 0 : 0.5;
+      this.onRated(g.white.id, { gameId: g.id, moves: g.moves.slice(), color: 'w', score: s });
+      this.onRated(g.black.id, { gameId: g.id, moves: g.moves.slice(), color: 'b', score: 1 - s });
+    }
     const t = setTimeout(() => {
       if (this.live.get(g.id) === g && g.status !== 'active') this.live.delete(g.id);
     }, KEEP_ENDED_MS);
     t.unref?.();
+  }
+
+  // Live games in progress, for the owner's games list.
+  activeGames() {
+    return [...this.live.values()].filter((g) => g.status === 'active').map((g) => ({
+      id: g.id,
+      white: g.white?.username ?? null,
+      black: g.black?.username ?? null,
+      rated: !!g.rated,
+      category: g.category,
+      moves: g.moves.length,
+      startedAt: g.createdAt ?? null,
+      spectators: this.spectators(g.id),
+    }));
+  }
+
+  // Closes a game with no result and no rating change.
+  close(id, reason) {
+    const g = this.live.get(id);
+    if (!g || g.status !== 'active') return false;
+    this.end(g, '*', reason, true);
+    return true;
+  }
+
+  closeAll(reason) {
+    let n = 0;
+    for (const g of [...this.live.values()]) if (g.status === 'active') { this.end(g, '*', reason, true); n++; }
+    return n;
   }
 
   // Keeps names in games held in memory in step with a renamed account.

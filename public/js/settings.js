@@ -19,11 +19,15 @@ const DEFAULTS = {
   premoves: true,
   confirmResign: true,
   highlightLast: true,
+  displayRating: 'rapid', // the rating shown next to your name
 };
+
+export const RATING_CHOICES = ['bullet', 'blitz', 'rapid', 'computer'];
 
 let current = { ...DEFAULTS };
 try { current = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { /* ignore */ }
 if (!BOARD_THEMES[current.theme]) current.theme = DEFAULTS.theme;
+if (!RATING_CHOICES.includes(current.displayRating)) current.displayRating = DEFAULTS.displayRating;
 
 const listeners = new Set();
 

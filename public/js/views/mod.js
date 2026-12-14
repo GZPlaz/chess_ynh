@@ -1,8 +1,8 @@
-// Moderation desk: open reports, player lookup, and the audit log.
+// Moderation desk: open reports, player lookup, site messages and the audit log.
 // What each button does is checked again on the server; the page only
 // hides controls the signed-in account is not allowed to use.
 
-import { get, post } from '../api.js';
+import { get, post, del } from '../api.js';
 import { html, raw, el, icon, avatar, timeAgo, toast, modal, copyText, CATEGORY_NAMES } from '../dom.js';
 import { store, navigate, isStaff, refreshMe } from '../app.js';
 import { gameRow } from './profile.js';
@@ -18,7 +18,9 @@ export default async function modView(root, { query }) {
     return;
   }
   const me = store.me;
-  let tab = query.get('user') ? 'users' : 'reports';
+  const isAdmin = me.role === 'admin' || me.role === 'owner';
+  const isOwner = me.role === 'owner';
+  let tab = query.get('user') ? 'users' : query.get('tab') === 'site' && isAdmin ? 'site' : 'reports';
   let reportStatus = 'open';
 
   const page = el(html`<div class="page mod">
@@ -29,6 +31,7 @@ export default async function modView(root, { query }) {
     <div class="tabs mod-tabs">
       <button data-tab="reports">Reports <span class="badge" hidden></span></button>
       <button data-tab="users">Players</button>
+      ${isAdmin ? html`<button data-tab="site">Site</button>` : ''}
       <button data-tab="audit">Log</button>
     </div>
     <div class="mod-body"></div>
@@ -42,6 +45,7 @@ export default async function modView(root, { query }) {
     page.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
     if (t === 'reports') showReports();
     else if (t === 'users') showUsers(query.get('user'));
+    else if (t === 'site') showSite();
     else showAudit();
   }
   page.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { query.delete('user'); setTab(b.dataset.tab); }; });
@@ -365,6 +369,172 @@ export default async function modView(root, { query }) {
     return raw(String(row).replace('<tr class="click"', '<tr class="click cancelled" title="Cancelled after a ban"'));
   }
 
+  // ------------------------------------------------------------------- site
+
+  const KIND_NAMES = { info: 'Information', success: 'Good news', warning: 'Warning', danger: 'Urgent' };
+
+  async function showSite() {
+    body.innerHTML = '<div class="empty-state small">Loading…</div>';
+    let sent, siteInfo, live;
+    try {
+      [{ notifications: sent }, siteInfo, live] = await Promise.all([
+        get('/api/admin/notifications'),
+        get('/api/site'),
+        isOwner ? get('/api/owner/games') : Promise.resolve(null),
+      ]);
+    } catch (e) { toast(e.message, 'error'); return; }
+    if (tab !== 'site') return;
+    const paused = siteInfo.maintenance;
+
+    body.innerHTML = String(html`<div class="site-admin">
+      ${isOwner ? html`<div class="card ${paused ? 'paused' : ''}">
+        <h3>${icon('power', 17)} Games</h3>
+        <div class="ctl-row">
+          <div class="grow"><b>${paused ? 'New games are paused' : 'New games are open'}</b>
+            <div class="small faint">${paused ? html`Players see: “${paused}”. Seeks, challenges and rematches are refused until you open games again.`
+              : 'Pause new games before updating the site. Games already in progress carry on unless you close them.'}</div></div>
+          ${paused ? html`<button class="btn btn-primary" data-act="resume">Open games again</button>`
+            : html`<button class="btn" data-act="pause">Pause new games…</button>`}
+        </div>
+        <h4 class="live-head">${plural(live.games.length, 'game')} in progress</h4>
+        ${live.games.length ? html`<table class="table live-games"><tbody>${live.games.map((g) => html`<tr data-id="${g.id}">
+          <td><a href="/game/${g.id}">${g.white} – ${g.black}</a></td>
+          <td class="small muted">${g.rated ? 'Rated' : 'Casual'} ${CATEGORY_NAMES[g.category] || g.category}</td>
+          <td class="small muted num">${plural(Math.ceil(g.moves / 2), 'move')}</td>
+          <td class="small faint">${g.startedAt ? timeAgo(g.startedAt) : ''}</td>
+          <td style="text-align:right"><button class="btn btn-sm" data-close="${g.id}">Close</button></td>
+        </tr>`)}</tbody></table>` : html`<p class="small faint">Nobody is playing a live game right now.</p>`}
+        <div class="row" style="margin-top:12px;justify-content:flex-end">
+          <button class="btn btn-danger" data-act="close-all" ${live.games.length || !paused ? '' : 'disabled'}>Close all games…</button>
+        </div>
+        <p class="small faint" style="margin:8px 0 0">A closed game ends with no result and nobody's rating changes. Games against the computer run in the browser and are not affected.</p>
+      </div>` : ''}
+
+      <div class="card">
+        <h3>${icon('bell', 17)} Send a notification</h3>
+        <form data-form="notify" class="site-form">
+          <div class="row row-wrap">
+            <label class="check"><input type="radio" name="to" value="everyone" checked> Everyone</label>
+            <label class="check"><input type="radio" name="to" value="one"> One player</label>
+            <input class="input" name="username" placeholder="Username" maxlength="20" style="width:180px" hidden>
+          </div>
+          <label class="field"><span>Title</span><input class="input" name="title" maxlength="120" required placeholder="Short and clear"></label>
+          <label class="field"><span>Message <span class="faint">(optional)</span></span><textarea class="input" name="body" maxlength="1000" rows="3"></textarea></label>
+          <label class="field"><span>Link <span class="faint">(optional: a page here like /leaderboard, or an https:// address)</span></span><input class="input" name="link" maxlength="300"></label>
+          <div class="row" style="justify-content:flex-end"><button class="btn btn-primary">Send</button></div>
+        </form>
+        ${sent.length ? html`<h4 class="live-head">Sent</h4><table class="table sent"><tbody>${sent.map((n) => html`<tr>
+          <td><b>${n.title}</b>${n.body ? html`<div class="small muted clamp">${n.body}</div>` : ''}</td>
+          <td class="small muted">to ${n.to}</td>
+          <td class="small faint">${n.from} · ${timeAgo(n.createdAt)}</td>
+          <td style="text-align:right">${isOwner || n.from === me.username ? html`<button class="btn btn-sm btn-ghost" data-unsend="${n.id}" title="Delete for everyone">Delete</button>` : ''}</td>
+        </tr>`)}</tbody></table>` : ''}
+      </div>
+
+      ${isOwner ? html`<div class="card">
+        <h3>${icon('megaphone', 17)} Banners</h3>
+        <p class="small faint" style="margin-top:0">Shown at the top of every page, to everyone. Players can hide one for themselves.</p>
+        ${siteInfo.banners.length ? html`<div class="banner-list">${siteInfo.banners.map((b) => html`<div class="site-banner site-${b.kind}">
+          ${icon('megaphone', 16)}<span class="site-text">${b.text}${b.link ? html` <span class="faint small">→ ${b.link}</span>` : ''}
+          <span class="faint small"> · ${b.expiresAt ? `until ${new Date(b.expiresAt).toLocaleString()}` : 'until removed'}</span></span>
+          <button class="btn btn-sm btn-ghost" data-unbanner="${b.id}">Remove</button></div>`)}</div>` : ''}
+        <form data-form="banner" class="site-form">
+          <label class="field"><span>Text</span><input class="input" name="text" maxlength="280" required placeholder="e.g. Weekend arena starts Saturday at 18:00 UTC"></label>
+          <div class="row row-wrap">
+            <label class="field"><span>Style</span><select class="input" name="kind">${Object.entries(KIND_NAMES).map(([k, v]) => html`<option value="${k}">${v}</option>`)}</select></label>
+            <label class="field grow"><span>Link <span class="faint">(optional)</span></span><input class="input" name="link" maxlength="300" placeholder="/leaderboard or https://…"></label>
+            <label class="field"><span>Hours <span class="faint">(empty: until removed)</span></span><input class="input num" name="hours" type="number" min="1" max="8760" style="width:150px"></label>
+          </div>
+          <div class="row" style="justify-content:flex-end"><button class="btn btn-primary">Put up banner</button></div>
+        </form>
+      </div>` : ''}
+    </div>`);
+
+    const refresh = () => showSite();
+    const nf = body.querySelector('[data-form="notify"]');
+    nf.querySelectorAll('[name="to"]').forEach((r) => { r.onchange = () => { nf.username.hidden = nf.to.value !== 'one'; nf.username.required = nf.to.value === 'one'; }; });
+    nf.onsubmit = async (e) => {
+      e.preventDefault();
+      const to = nf.to.value === 'one' ? nf.username.value.trim() : 'everyone';
+      const btn = nf.querySelector('button'); btn.disabled = true;
+      try {
+        await post('/api/admin/notifications', { to, title: nf.title.value, body: nf.body.value, link: nf.link.value });
+        toast(to === 'everyone' ? 'Sent to everyone.' : `Sent to ${to}.`, 'good');
+        refresh();
+      } catch (err) { toast(err.message, 'error'); btn.disabled = false; }
+    };
+    body.querySelectorAll('[data-unsend]').forEach((b) => {
+      b.onclick = async () => {
+        if (!(await confirmDialog('Delete this notification?', 'It disappears from every player’s list.', 'Delete'))) return;
+        try { await del(`/api/admin/notifications/${b.dataset.unsend}`); refresh(); } catch (err) { toast(err.message, 'error'); }
+      };
+    });
+    if (!isOwner) return;
+
+    const bf = body.querySelector('[data-form="banner"]');
+    bf.onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await post('/api/owner/banners', { text: bf.text.value, kind: bf.kind.value, link: bf.link.value, hours: bf.hours.value ? Number(bf.hours.value) : null });
+        toast('Banner is up.', 'good');
+        refresh();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+    body.querySelectorAll('[data-unbanner]').forEach((b) => {
+      b.onclick = async () => {
+        try { await del(`/api/owner/banners/${b.dataset.unbanner}`); toast('Banner removed.', 'good'); refresh(); } catch (err) { toast(err.message, 'error'); }
+      };
+    });
+    body.querySelectorAll('[data-close]').forEach((b) => {
+      b.onclick = async () => {
+        const reason = await askReason('Close this game?', 'It ends with no result and no rating change. Both players see the reason.', 'Close game', false);
+        if (reason == null) return;
+        try { await post(`/api/owner/games/${b.dataset.close}/close`, { reason }); toast('Game closed.', 'good'); refresh(); } catch (err) { toast(err.message, 'error'); }
+      };
+    });
+    body.querySelector('[data-act="close-all"]')?.addEventListener('click', async () => {
+      const out = await askReason('Close all games?', `Ends ${plural(live.games.length, 'game')} in progress with no result and no rating change.`, 'Close all games', !paused);
+      if (out == null) return;
+      try {
+        const r = await post('/api/owner/games/close-all', out);
+        toast(`${plural(r.closed, 'game')} closed.${r.maintenance ? ' New games are paused.' : ''}`, 'good');
+        refresh();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+    body.querySelector('[data-act="pause"]')?.addEventListener('click', async () => {
+      const message = await askReason('Pause new games?', 'Nobody can start a game until you open games again. Games in progress carry on. Everyone sees a notice at the top of the page.', 'Pause new games', false, 'Message, e.g. “Updating the site, back in 10 minutes”');
+      if (message == null) return;
+      try { await post('/api/owner/maintenance', { on: true, message }); toast('New games are paused.', 'good'); refresh(); } catch (err) { toast(err.message, 'error'); }
+    });
+    body.querySelector('[data-act="resume"]')?.addEventListener('click', async () => {
+      try { await post('/api/owner/maintenance', { on: false }); toast('Games are open again.', 'good'); refresh(); } catch (err) { toast(err.message, 'error'); }
+    });
+  }
+
+  // Asks for a reason. With withPause, also offers to pause new games and
+  // resolves to { reason, maintenance, message }; otherwise to the text.
+  function askReason(title, text, yes, withPause, placeholder = 'Reason, shown to the players (optional)') {
+    return new Promise((resolve) => {
+      let answered = false;
+      const box = el(html`<form><h2>${title}</h2><p>${text}</p>
+        <input class="input" name="reason" maxlength="120" placeholder="${placeholder}">
+        ${withPause ? html`<label class="check"><input type="checkbox" name="pause" checked> Also pause new games (for an update or restart)</label>` : ''}
+        <div class="row" style="justify-content:flex-end;margin-top:14px">
+          <button type="button" class="btn btn-ghost" data-no>Cancel</button><button class="btn btn-danger">${yes}</button>
+        </div></form>`);
+      const m = modal(box, { onClose: () => { if (!answered) resolve(null); } });
+      box.querySelector('[data-no]').onclick = () => m.close();
+      box.onsubmit = (e) => {
+        e.preventDefault();
+        answered = true;
+        const reason = box.reason.value.trim();
+        resolve(withPause ? { reason, maintenance: box.pause.checked, message: reason } : reason);
+        m.close();
+      };
+      box.reason.focus();
+    });
+  }
+
   // ------------------------------------------------------------------ audit
 
   async function showAudit() {
@@ -406,6 +576,14 @@ export default async function modView(root, { query }) {
       case 'edit bio': return html`<span class="act">edited the bio of</span>`;
       case 'reset ratings': return html`<span class="act act-bad">reset all ratings of</span>`;
       case 'delete account': return html`<span class="act act-bad">deleted the account</span>`;
+      case 'banner-add': return html`<span class="act">put up a banner</span> <span class="small muted">“${d.text}”</span>`;
+      case 'banner-remove': return html`<span class="act">took down a banner</span> <span class="small muted">“${d.text}”</span>`;
+      case 'notify': return html`<span class="act">sent a notification</span> <span class="small muted">“${d.title}”${d.to === 'everyone' ? ' to everyone' : ' to'}</span>`;
+      case 'notify-delete': return html`<span class="act">deleted a notification</span> <span class="small muted">“${d.title}”</span>`;
+      case 'close-game': return html`<span class="act act-bad">closed a game</span> <a class="small" href="/game/${d.gameId}">${d.gameId}</a> <span class="small muted">“${d.reason}”</span>`;
+      case 'close-all': return html`<span class="act act-bad">closed all games</span> <span class="small muted">${plural(d.closed, 'game')}, “${d.reason}”</span>`;
+      case 'maintenance-on': return html`<span class="act act-bad">paused new games</span>${d.message ? html` <span class="small muted">“${d.message}”</span>` : ''}`;
+      case 'maintenance-off': return html`<span class="act">opened games again</span>`;
       case 'assist': return html`<span class="act">${d.enabled ? 'turned on' : 'turned off'} engine assist for</span>`;
       default: return a.action;
     }

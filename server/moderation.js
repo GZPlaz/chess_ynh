@@ -235,6 +235,7 @@ export class Moderation {
         .run(target.id, category, r, Math.max(r, cur.peak));
       this.db.prepare('INSERT INTO rating_history (user_id, category, rating, game_id, at) VALUES (?, ?, ?, NULL, ?)')
         .run(target.id, category, r, now);
+      this.db.prepare('UPDATE users SET placed = 1 WHERE id = ?').run(target.id); // staff chose it
       this.log(actor, 'set rating', target, { category, from: cur.rating, to: r });
     });
   }

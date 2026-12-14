@@ -7,8 +7,9 @@ const CHALLENGE_TTL = 60 * 60000;
 const RATING_WINDOW = 500;
 
 export class Lobby {
-  constructor(db, games, { notifyUser, broadcastSeeks }) {
+  constructor(db, games, { notifyUser, broadcastSeeks, maintenance = () => null }) {
     this.db = db;
+    this.maintenance = maintenance; // returns a message while new games are paused
     this.games = games;
     this.notifyUser = notifyUser;
     this.broadcastSeeks = broadcastSeeks;
@@ -27,7 +28,13 @@ export class Lobby {
     return null;
   }
 
+  ensureOpen() {
+    const m = this.maintenance();
+    if (m) throw new HttpError(503, `New games are paused: ${m}`);
+  }
+
   ensureFree(user) {
+    this.ensureOpen();
     const g = this.games.activeGameFor(user.id);
     if (g) throw new HttpError(409, 'You already have a game in progress.', { gameId: g.id });
   }
@@ -85,6 +92,13 @@ export class Lobby {
     return { gameId: g.id };
   }
 
+  // Maintenance: drop every open seek and challenge link.
+  clearAll() {
+    this.seeks.clear();
+    this.challenges.clear();
+    this.broadcastSeeks();
+  }
+
   cancelSeek(userId, broadcast = true) {
     let changed = false;
     for (const [id, s] of this.seeks) if (s.userId === userId) { this.seeks.delete(id); changed = true; }
@@ -98,6 +112,7 @@ export class Lobby {
     const tcInfo = parseTimeControl(tc);
     if (!tcInfo) throw new HttpError(400, 'Unknown time control');
     if (!['white', 'black', 'random'].includes(color)) color = 'random';
+    this.ensureOpen();
     this.purge();
     let mine = 0;
     for (const c of this.challenges.values()) if (c.userId === user.id) mine++;

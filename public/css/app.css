@@ -656,3 +656,66 @@ textarea.input { resize: vertical; min-height: 90px; font-family: var(--mono); f
 .danger-zone h3 { color: var(--red); }
 .temp-pw { font: 600 1.1rem var(--mono); background: var(--bg); padding: 8px 12px; border-radius: 4px; border: 1px solid var(--line-2); user-select: all; }
 @media (max-width: 600px) { .advanced .ctl { flex-wrap: wrap; } .advanced .ctl .input { width: 100% !important; } }
+
+/* ------------------------------------------------ site banners & maintenance */
+.site-banners:empty { display: none; }
+.site-banner {
+  display: flex; align-items: center; gap: 10px; padding: 8px 14px; font-size: .92rem;
+  border-bottom: 1px solid var(--line); background: #22303b; color: #d3e3f1;
+}
+.site-banner svg { flex: none; opacity: .8; }
+.site-banner .site-text { flex: 1; }
+.site-banner a { color: inherit; font-weight: 600; }
+.site-success { background: #26321d; color: #d8e8c2; }
+.site-warning { background: #3b2f17; color: #f3dca8; }
+.site-danger, .site-maintenance { background: #3f2119; color: #f6cbbf; }
+.site-maintenance { justify-content: center; }
+.site-x { background: none; border: 0; color: inherit; opacity: .6; font-size: 1.25rem; line-height: 1; cursor: pointer; padding: 0 4px; }
+.site-x:hover { opacity: 1; }
+
+/* ------------------------------------------------------------ notifications */
+.nav-user .bell {
+  position: relative; background: none; border: 1px solid transparent; border-radius: 99px;
+  width: 36px; height: 36px; display: grid; place-items: center; cursor: pointer; color: var(--text-2);
+}
+.nav-user .bell:hover { color: var(--text); border-color: var(--line-2); }
+.nav-user .bell .badge {
+  position: absolute; top: 1px; right: 0; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px;
+  background: var(--red); color: #fff; font-size: .68rem; font-weight: 700; line-height: 17px; text-align: center;
+}
+.nav-user .who .r { display: inline-flex; align-items: center; gap: 3px; }
+.notif-panel { width: min(360px, calc(100vw - 24px)); padding: 0; max-height: 70vh; overflow: auto; }
+.notif-head { padding: 10px 14px; font-weight: 600; border-bottom: 1px solid var(--line); }
+.notif { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.notif:last-child { border-bottom: 0; }
+.notif.unread { background: color-mix(in srgb, var(--accent) 8%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+.notif-title { font-weight: 600; }
+.notif-body { color: var(--text-2); font-size: .9rem; margin-top: 3px; white-space: pre-line; }
+.notif-meta { color: var(--text-3); font-size: .78rem; margin-top: 5px; }
+.notif-panel .notif-meta a { display: inline; padding: 0; color: var(--accent); }
+.notif-panel .pad { padding: 12px 14px; margin: 0; }
+.toast-sub { color: var(--text-2); font-size: .88rem; }
+
+/* ---------------------------------------------------------------- placement */
+.modal-placement { width: min(430px, 100%); text-align: center; }
+.placement-kicker { text-transform: uppercase; letter-spacing: .08em; font-size: .78rem; color: var(--text-3); margin-top: 6px; }
+.placement-rating { font-family: var(--serif); font-size: 3.4rem; font-weight: 700; color: var(--accent); line-height: 1.1; margin: 4px 0 10px; }
+.placement .row-btns { display: flex; gap: 10px; justify-content: center; margin-top: 16px; flex-wrap: wrap; }
+
+/* -------------------------------------------------------------- site admin */
+.site-admin { display: grid; gap: 16px; margin-top: 16px; max-width: 860px; }
+.site-admin h3 { display: flex; align-items: center; gap: 8px; }
+.site-admin .ctl-row { display: flex; align-items: center; gap: 12px; }
+.site-admin .card.paused { border-color: #6a2f23; }
+.site-admin .live-head { margin: 18px 0 6px; font-size: .85rem; color: var(--text-3); text-transform: uppercase; letter-spacing: .06em; }
+.site-admin .table td { vertical-align: middle; }
+.site-admin .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.site-form { margin-top: 6px; }
+.site-form .row-wrap { gap: 12px; align-items: flex-end; }
+.site-form .check { padding: 4px 0; }
+.banner-list { display: grid; gap: 6px; margin-bottom: 14px; }
+.banner-list .site-banner { border: 1px solid var(--line); border-radius: var(--radius); }
+@media (max-width: 640px) {
+  .site-admin .ctl-row { flex-direction: column; align-items: stretch; }
+  .site-admin .table td:nth-child(3), .site-admin .table td:nth-child(4) { display: none; }
+}

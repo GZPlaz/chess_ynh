@@ -8,6 +8,7 @@ No npm dependencies, no build step, no external services: one Node process and a
 
 - **Accounts**: sign up, log in, change password, profile with bio.
 - **Rated play**: bullet, blitz and rapid, each with its own Elo rating (start 1200; K = 40 for the first 30 games, then 20, 10 above 2400). Rating history chart on every profile.
+- **Placement rating**: a new player's first rated game (at least ten of their own moves, against a person or a bot) is checked move by move by the engine on the server, in a background thread. Their accuracy becomes a starting rating between 400 and 2200, nudged a little by the result. It applies to every category they have not played more than that one game in, and they get a pop-up with the number. A staff rating edit counts as placed; so do five rated games that were all too short to judge.
 - **Quick pairing** by time control (1+0 up to 30+0), matching people within 500 points, plus an open seek list.
 - **Challenge links** for friends: pick time control, colour, rated or casual.
 - **Live games** with server-side clocks and increments, premoves, draw offers, resign, abort, rematch, in-game chat, PGN download, and spectating (the Watch page).
@@ -21,7 +22,9 @@ No npm dependencies, no build step, no external services: one Node process and a
 - **Bans**: banning signs the player out and blocks login. Every game they played is cancelled, including one in progress. Each opponent's rating change from those games is reversed, and the games no longer count towards their totals. Unbanning restores login only.
 - **Roles**: `mod` handles reports and bans. `admin` can also set any player's ratings and appoint mods. `owner` can also appoint admins and turn on engine assist for chosen accounts: in their live games and bot games, the engine runs in their browser on their turn and shows its top move with an arrow. Nobody can act on an account of equal or higher rank.
 - **Account controls**: mods can mute a player's chat. Admins can also sign a player out everywhere, reset their password (a temporary one is shown once), rename them, edit their bio and reset all their ratings. The owner can also delete an account; their games are cancelled and opponents refunded first. Every action is in the log.
-- **Board settings**: six board themes, sounds, legal-move dots, coordinates, animation speed, auto-queen and resign confirmation. Arrows (right-drag) and square marks (right-click) are available on every board.
+- **Site messages**: the owner can put up to five banners at the top of every page (four styles, an optional link, an optional time limit). Players can hide each one. Admins and the owner can send notifications to everyone or to one player; they arrive live as a toast and stay in the bell menu with an unread count.
+- **Closing games**: the owner sees every live game and can close one, or all of them at once, with a reason. A closed game ends with no result and no rating change. The owner can also pause new games (for an update or restart): seeks, challenges and rematches are refused and everyone sees a notice until games are opened again.
+- **Board settings**: which rating is shown next to your name (Rapid by default), six board themes, sounds, legal-move dots, coordinates, animation speed, auto-queen and resign confirmation. Arrows (right-drag) and square marks (right-click) are available on every board.
 
 ## Running it
 
@@ -81,7 +84,7 @@ npm test
 | `public/js/stockfish.js` | Talks UCI to Stockfish in a Web Worker and falls back to the built-in engine. |
 | `shared/engine.js` | The built-in engine, used by the bots: alpha-beta search with iterative deepening, transposition table, quiescence, null-move pruning and late move reductions. Weaker bots add evaluation noise and occasional random moves. |
 | `shared/bots.js` | The bot roster. |
-| `server/` | HTTP server and routing (`app.js`), live games and clocks (`games.js`), pairing and challenges (`lobby.js`), Elo (`ratings.js`), sessions, passwords and roles (`auth.js`), reports, bans and staff tools (`moderation.js`), schema and migrations (`db.js`). |
+| `server/` | HTTP server and routing (`app.js`), live games and clocks (`games.js`), pairing and challenges (`lobby.js`), Elo (`ratings.js`), sessions, passwords and roles (`auth.js`), reports, bans and staff tools (`moderation.js`), banners, notifications and maintenance (`site.js`), placement ratings (`placement.js`, with the engine in `placement-worker.js`), schema and migrations (`db.js`). |
 | `public/` | The single-page app: plain ES modules, a hand-drawn SVG piece set, synthesised sounds. The engine runs in a Web Worker. |
 
 Security notes: passwords are hashed with scrypt, and session tokens are stored hashed. Cookies are `HttpOnly` and `SameSite=Lax`. Every state-changing request must carry an `X-Rookery` header, which works as CSRF protection. The server sends a strict Content-Security-Policy. All moves in live games are validated on the server.

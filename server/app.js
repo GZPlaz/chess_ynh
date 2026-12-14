@@ -11,6 +11,8 @@ import {
 import { Moderation, REPORT_REASONS } from './moderation.js';
 import { GameManager } from './games.js';
 import { Lobby } from './lobby.js';
+import { Site } from './site.js';
+import { Placement } from './placement.js';
 import { getRatings } from './ratings.js';
 import { BOTS } from '../shared/bots.js';
 import { Chess } from '../shared/chess.js';
@@ -46,7 +48,7 @@ const SECURITY_HEADERS = {
     "worker-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 };
 
-export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName = null, log = () => {} } = {}) {
+export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName = null, log = () => {}, placementMs = 150 } = {}) {
   const db = openDb(dbPath);
   ensureOwner(db, ownerName);
   const userStreams = new Map(); // userId -> Set<res>
@@ -63,6 +65,13 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
     for (const res of set) res.write(payload);
   }
 
+  // To every open tab; usersOnly skips visitors who are not logged in.
+  function broadcastAll(event, data, { usersOnly = false } = {}) {
+    const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const set of userStreams.values()) for (const res of set) res.write(payload);
+    if (!usersOnly) for (const res of anonStreams) res.write(payload);
+  }
+
   function broadcastSeeks() {
     const payload = `event: seeks\ndata: ${JSON.stringify(lobby.publicSeeks())}\n\n`;
     for (const set of userStreams.values()) for (const res of set) res.write(payload);
@@ -75,8 +84,18 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
         if (g.black) notifyUser(g.black.id, 'paired', { gameId: g.id });
       }
     },
+    // A player's first rated game sets their starting rating.
+    onRated(userId, info) {
+      placement.consider(userId, info).catch((e) => log('error', e));
+    },
   });
-  const lobby = new Lobby(db, games, { notifyUser, broadcastSeeks });
+  const placement = new Placement(db, {
+    timeMs: placementMs,
+    log,
+    onPlaced(userId, result) { notifyUser(userId, 'placed', result); },
+  });
+  const lobby = new Lobby(db, games, { notifyUser, broadcastSeeks, maintenance: () => site.maintenance() });
+  games.maintenance = () => site.maintenance();
   const mod = new Moderation(db, games, lobby, {
     // A banned player is signed out at once: close their event streams so open tabs notice.
     onBanned(userId) {
@@ -92,6 +111,7 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
       userStreams.delete(userId);
     },
   });
+  const site = new Site(db, mod, { broadcast: broadcastAll, notifyUser });
 
   // ------------------------------------------------------------- helpers
 
@@ -117,6 +137,8 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
         role: user.role,
         assist: user.assist,
         openReports: mod.openReportCount(user),
+        unread: site.unreadCount(user),
+        placed: !!db.prepare('SELECT placed FROM users WHERE id = ?').get(user.id)?.placed,
       },
     };
   }
@@ -423,6 +445,44 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
   route('POST', '/api/owner/users/:name/delete', async (ctx) => { mod.deleteAccount(ctx.user, ctx.params.name, (await ctx.body()).confirm); return { ok: true }; });
   route('POST', '/api/owner/users/:name/assist', async (ctx) => { mod.setAssist(ctx.user, ctx.params.name, !!(await ctx.body()).enabled); return { ok: true }; });
 
+  // site: banners, maintenance, notifications, closing games
+  route('GET', '/api/site', () => site.publicView());
+  route('POST', '/api/owner/banners', async (ctx) => site.addBanner(ctx.user, await ctx.body()));
+  route('DELETE', '/api/owner/banners/:id', (ctx) => { site.removeBanner(ctx.user, ctx.params.id); return { ok: true }; });
+  route('POST', '/api/owner/maintenance', async (ctx) => {
+    const { on, message } = await ctx.body();
+    site.setMaintenance(ctx.user, !!on, message);
+    if (on) lobby.clearAll();
+    return site.publicView();
+  });
+  route('GET', '/api/owner/games', (ctx) => {
+    mod.require(ctx.user, 'owner');
+    return { games: games.activeGames(), maintenance: site.maintenance() };
+  });
+  const closeReason = (r) => (typeof r === 'string' && r.trim() ? r.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 120) : 'closed by the site owner');
+  route('POST', '/api/owner/games/close-all', async (ctx) => {
+    mod.require(ctx.user, 'owner');
+    const { reason, maintenance, message } = await ctx.body();
+    // Pause first, so nobody starts a new game in the gap.
+    if (maintenance) { site.setMaintenance(ctx.user, true, message || reason); lobby.clearAll(); }
+    const why = closeReason(reason);
+    const closed = games.closeAll(why);
+    mod.log(ctx.user, 'close-all', null, { closed, reason: why });
+    return { closed, maintenance: site.maintenance() };
+  });
+  route('POST', '/api/owner/games/:id/close', async (ctx) => {
+    mod.require(ctx.user, 'owner');
+    const why = closeReason((await ctx.body()).reason);
+    if (!games.close(ctx.params.id, why)) throw new HttpError(409, 'That game is not in progress.');
+    mod.log(ctx.user, 'close-game', null, { gameId: ctx.params.id, reason: why });
+    return { ok: true };
+  });
+  route('GET', '/api/notifications', (ctx) => site.list(requireUser(ctx)));
+  route('POST', '/api/notifications/read', (ctx) => { site.markRead(requireUser(ctx)); return { ok: true }; });
+  route('GET', '/api/admin/notifications', (ctx) => ({ notifications: site.sent(ctx.user) }));
+  route('POST', '/api/admin/notifications', async (ctx) => ({ notification: site.send(ctx.user, await ctx.body()) }));
+  route('DELETE', '/api/admin/notifications/:id', (ctx) => { site.removeNotification(ctx.user, ctx.params.id); return { ok: true }; });
+
   route('GET', '/api/events', (ctx) => {
     openStream(ctx.req, ctx.res);
     ctx.streaming = true;
@@ -563,6 +623,7 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
 
   server.on('close', () => {
     games.shutdown();
+    placement.close();
     for (const set of userStreams.values()) for (const r of set) r.end();
     for (const r of anonStreams) r.end();
     db.close();
@@ -585,5 +646,5 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
     for (const r of anonStreams) r.end();
   };
 
-  return { server, db, games, lobby, mod, sweep: sweepOld };
+  return { server, db, games, lobby, mod, site, placement, sweep: sweepOld };
 }

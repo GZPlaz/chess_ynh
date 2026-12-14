@@ -1,6 +1,6 @@
 import { post } from '../api.js';
-import { html, el, toast } from '../dom.js';
-import { settings, BOARD_THEMES } from '../settings.js';
+import { html, el, toast, icon, CATEGORY_NAMES } from '../dom.js';
+import { settings, BOARD_THEMES, RATING_CHOICES } from '../settings.js';
 import { store } from '../app.js';
 import { Board } from '../board.js';
 import { Chess } from '/shared/chess.js';
@@ -26,6 +26,13 @@ export default function settingsView(root) {
             <button class="theme" data-theme="${k}"><div class="mini" style="background:repeating-conic-gradient(${t.dark} 0 25%, ${t.light} 0 50%) 0 0 / 50% 50%"></div><span>${t.name}</span></button>`)}</div>
           <div class="field" style="margin-top:16px"><span>Piece animation</span>
             <div class="seg" data-anim><button data-v="0">Off</button><button data-v="100">Fast</button><button data-v="160">Normal</button><button data-v="260">Slow</button></div>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Rating</h2>
+          <div class="field"><span>Rating shown next to your name</span>
+            <div class="seg" data-rating>${RATING_CHOICES.map((c) => html`<button data-v="${c}">${icon(c, 15)} ${CATEGORY_NAMES[c]}</button>`)}</div>
+            <p class="faint small" style="margin:8px 0 0">Also the leaderboard you see first. Your other ratings are on your profile.</p>
           </div>
         </div>
         <div class="card">
@@ -63,11 +70,13 @@ export default function settingsView(root) {
     page.querySelectorAll('[data-theme]').forEach((b) => b.classList.toggle('on', b.dataset.theme === settings.get('theme')));
     page.querySelectorAll('[data-anim] button').forEach((b) => b.classList.toggle('on', +b.dataset.v === settings.get('animation')));
     page.querySelectorAll('[data-k]').forEach((i) => { i.checked = !!settings.get(i.dataset.k); });
+    page.querySelectorAll('[data-rating] button').forEach((b) => b.classList.toggle('on', b.dataset.v === settings.get('displayRating')));
   }
   render();
   page.querySelectorAll('[data-theme]').forEach((b) => { b.onclick = () => { settings.set('theme', b.dataset.theme); render(); }; });
   page.querySelectorAll('[data-anim] button').forEach((b) => { b.onclick = () => { settings.set('animation', +b.dataset.v); render(); }; });
   page.querySelectorAll('[data-k]').forEach((i) => { i.onchange = () => settings.set(i.dataset.k, i.checked); });
+  page.querySelectorAll('[data-rating] button').forEach((b) => { b.onclick = () => { settings.set('displayRating', b.dataset.v); render(); }; });
 
   const pw = page.querySelector('.pw');
   if (pw) {

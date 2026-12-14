@@ -210,7 +210,7 @@ export default async function gameView(root, { id }) {
       } else statusEl.innerHTML = String(html`<strong>${turnName}</strong> to move.`);
     } else {
       const d = describeResult(s.result, s.reason, you);
-      statusEl.innerHTML = String(html`<strong>${s.result === '*' ? '' : s.result + ' · '}${d.title}</strong> · ${d.why.toLowerCase()}`);
+      statusEl.innerHTML = String(html`<strong>${s.result === '*' ? '' : s.result + ' · '}${d.title}</strong> · ${s.result === '*' || d.title === 'Game cancelled' ? d.why : d.why.toLowerCase()}`);
     }
   }
 
@@ -378,8 +378,11 @@ export default async function gameView(root, { id }) {
     board.setPremove(null);
     if (resultShown) return;
     resultShown = true;
-    refreshMe().catch(() => {});
     const myRating = you ? (you === 'w' ? s.white : s.black) : null;
+    if (s.rated && s.status === 'ended' && you && store.me && !store.me.placed && s.moves.length >= 19) {
+      toast('The engine is going through your first rated game to set your starting rating…', 'info', 5000);
+    }
+    refreshMe().catch(() => {});
     const buttons = [];
     if (you && s.status !== 'cancelled') {
       buttons.push({ label: 'Rematch', primary: true, onClick: () => post(`/api/games/${id}/rematch`).then((r) => applyState(r.game)).catch((e) => toast(e.message, 'error')) });

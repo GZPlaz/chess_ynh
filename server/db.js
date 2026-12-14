@@ -104,6 +104,32 @@ export function openDb(file) {
       details TEXT NOT NULL DEFAULT '{}',
       at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS banners (
+      id INTEGER PRIMARY KEY,
+      text TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'info',
+      link TEXT,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER
+    );
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id INTEGER PRIMARY KEY,
+      target_id INTEGER REFERENCES users(id) ON DELETE CASCADE, -- NULL: everyone
+      title TEXT NOT NULL,
+      body TEXT NOT NULL DEFAULT '',
+      link TEXT,
+      sender_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS notifications_target ON notifications(target_id, id);
+
+    CREATE TABLE IF NOT EXISTS site_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
   `);
   migrate(db);
   return db;
@@ -118,6 +144,12 @@ function migrate(db) {
   add('ban_reason', 'TEXT');
   add('assist', 'INTEGER NOT NULL DEFAULT 0');
   add('muted', 'INTEGER NOT NULL DEFAULT 0');
+  add('notif_seen', 'INTEGER NOT NULL DEFAULT 0');
+  if (!cols.has('placed')) {
+    add('placed', 'INTEGER NOT NULL DEFAULT 0');
+    // Players who already have rated games keep the rating they earned.
+    db.exec('UPDATE users SET placed = 1 WHERE id IN (SELECT user_id FROM ratings WHERE games > 0)');
+  }
 }
 
 // There is always exactly one owner: OWNER_USERNAME if given, otherwise the

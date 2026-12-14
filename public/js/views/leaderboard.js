@@ -1,9 +1,10 @@
+import { settings } from '../settings.js';
 import { get } from '../api.js';
 import { html, el, icon, avatar, CATEGORY_NAMES } from '../dom.js';
 import { store } from '../app.js';
 
 export default function leaderboard(root, { query }) {
-  let cat = ['bullet', 'blitz', 'rapid', 'computer'].includes(query.get('c')) ? query.get('c') : 'blitz';
+  let cat = ['bullet', 'blitz', 'rapid', 'computer'].includes(query.get('c')) ? query.get('c') : settings.get('displayRating');
   const page = el(html`<div class="page page-narrow">
     <div class="page-title"><h1>Leaderboard</h1><span class="muted">The strongest players on this server.</span></div>
     <div class="seg" style="margin-bottom:16px">${['bullet', 'blitz', 'rapid', 'computer'].map((c) => html`<button data-c="${c}">${icon(c, 15)} ${CATEGORY_NAMES[c]}</button>`)}</div>

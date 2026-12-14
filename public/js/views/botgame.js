@@ -315,6 +315,7 @@ export default async function botGameView(root) {
         if (r.rated) {
           youInfo.ratingDiff = r.ratingDiff;
           ratingAfter = r.rating;
+          if (store.me && !store.me.placed && g.moves.length >= 19) toast('The engine is going through your first rated game to set your starting rating…', 'info', 5000);
           refreshMe().catch(() => {});
         }
         g.saved = true;
