@@ -77,7 +77,7 @@ export function modal(content, { onClose, dismissable = true, className = '' } =
 
 const AVATAR_COLORS = {
   walnut: '#8a6f4e', moss: '#5f7a5a', slate: '#5a6676', plum: '#7a4f72', teal: '#2f7a78',
-  crimson: '#9a3838', midnight: '#26315a',
+  crimson: '#9a3838', midnight: '#26315a', sandstone: '#a88a5c', rust: '#9a5530', olive: '#6b6e34', indigo: '#43479a',
 };
 
 // look: the player's cosmetics from the server ({ avatar, frame, ... }).
@@ -95,14 +95,25 @@ export function avatar(name, size = 40, bot = null, look = null) {
   return html`<span class="${cls.join(' ')}" style="--av-size:${size}px;--av-bg:${bg}">${letters}</span>`;
 }
 
-const FLAIRS = { pawn: '♟', knight: '♞', bishop: '♝', rook: '♜', queen: '♛', king: '♚', crown: '♔', star: '✦' };
+export const FLAIRS = {
+  pawn: '♟', clover: '☘', knight: '♞', bolt: 'ϟ', bishop: '♝', snow: '❄', rook: '♜', sun: '☀', swords: '⚔',
+  queen: '♛', heart: '♥', king: '♚', laurels: '❦', crown: '♔', star: '✦', diamond: '◆',
+};
 const TAGS = { mod: 'Mod', admin: 'Admin', owner: 'Owner' };
+export const RANK_TAGS = { club: 'Club', expert: 'Expert', master: 'Master', grandmaster: 'Grandmaster', legend: 'Legend' };
+const RANK_MIN = { club: 1600, expert: 1800, master: 2000, grandmaster: 2200, legend: 2400 };
+
+// Staff tag, rating tag and tournament trophies, in that order.
+export function tags(look) {
+  if (!look) return '';
+  return html`${look.role && TAGS[look.role] ? html`<span class="staff-tag tag-${look.role}">${TAGS[look.role]}</span>` : ''}${look.rank && RANK_TAGS[look.rank] ? html`<span class="staff-tag rank-tag rank-${look.rank}" title="Rated ${RANK_MIN[look.rank]}+">${RANK_TAGS[look.rank]}</span>` : ''}${look.wins ? html`<span class="staff-tag champ-tag" title="Won ${look.wins} tournament${look.wins === 1 ? '' : 's'}">🏆${look.wins > 1 ? html`<span class="num">×${look.wins}</span>` : ''}</span>` : ''}`;
+}
 
 // A player's name with their colour, flair and staff tag. link: make it a profile link.
 export function nameTag(name, look = null, { link = true, tag = true, cls = '' } = {}) {
   const n = String(name ?? '?');
   const color = look?.nameColor ? ` nc nc-${look.nameColor}` : '';
-  const inner = html`<span class="uname${color}" data-text="${n}">${n}</span>${look?.flair && FLAIRS[look.flair] ? html`<span class="flair flair-${look.flair}" title="${look.flair}">${FLAIRS[look.flair]}</span>` : ''}${tag && look?.role && TAGS[look.role] ? html`<span class="staff-tag tag-${look.role}">${TAGS[look.role]}</span>` : ''}`;
+  const inner = html`<span class="uname${color}" data-text="${n}">${n}</span>${look?.flair && FLAIRS[look.flair] ? html`<span class="flair flair-${look.flair}" title="${look.flair}">${FLAIRS[look.flair]}</span>` : ''}${tag ? tags(look) : ''}`;
   return link && n !== '?' && n !== '(deleted)'
     ? html`<a class="name-tag ${cls}" href="/u/${n}">${inner}</a>`
     : html`<span class="name-tag ${cls}">${inner}</span>`;

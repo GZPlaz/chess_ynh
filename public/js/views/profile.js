@@ -19,7 +19,7 @@ export function gameRow(g) {
       : html`<span class="who">${avatar(opp.username, 24, null, opp.look)} ${nameTag(opp.username, opp.look)}</span>`}
       <span class="faint small num">${opp.rating ?? ''}</span></td>
     <td class="small muted">${icon(g.category === 'computer' ? 'computer' : g.category, 15)} ${tcLabel(g.initialMs, g.incrementMs)}${g.rated ? '' : html` <span class="faint">· casual</span>`}</td>
-    <td class="small muted num">${g.moves} moves</td>
+    <td class="small muted num">${g.moves} ${g.moves === 1 ? 'move' : 'moves'}</td>
     <td class="small num">${diff != null ? html`<span class="pdiff ${diff >= 0 ? 'up' : 'down'}">${diff >= 0 ? '+' : ''}${diff}</span>` : ''}</td>
     <td class="r small faint">${timeAgo(g.endedAt || g.createdAt)}</td>
   </tr>`;

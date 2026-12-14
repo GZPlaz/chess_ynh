@@ -6,6 +6,7 @@ import { get, post, del } from '../api.js';
 import { html, raw, el, icon, avatar, timeAgo, toast, modal, copyText, CATEGORY_NAMES } from '../dom.js';
 import { store, navigate, isStaff, refreshMe } from '../app.js';
 import { gameRow } from './profile.js';
+import { COSMETICS, SLOTS } from '/shared/cosmetics.js';
 
 const ROLE_NAMES = { user: 'Player', mod: 'Moderator', admin: 'Admin', owner: 'Owner' };
 const RATED = ['bullet', 'blitz', 'rapid', 'computer'];
@@ -260,6 +261,17 @@ export default async function modView(root, { query }) {
           <button class="btn btn-danger" data-act="reset-ratings">Reset all ratings</button></div>` : ''}
       </div>` : ''}
 
+      ${me.role === 'owner' && !isMe ? html`<div class="card gifts">
+        <h3>${icon('star', 16)} Cosmetics</h3>
+        <p class="small faint" style="margin-top:0">Give ${u.username} any cosmetic, including prizes and pieces of your own collection. They can wear it from their Customise page.</p>
+        <div class="gift-list small muted">Loading…</div>
+        <form class="row row-wrap" data-form="gift" style="margin-top:10px">
+          <select class="input" name="slot" style="width:auto">${SLOTS.map((sl) => html`<option value="${sl}">${COSMETICS[sl].label}</option>`)}</select>
+          <select class="input grow" name="item"></select>
+          <button class="btn">Give</button>
+        </form>
+      </div>` : ''}
+
       ${u.can.remove ? html`<div class="card danger-zone">
         <h3>Delete account</h3>
         <p class="small muted">Cancels their games, gives opponents their rating back, and removes the account for good. Their old games stay, shown as “(deleted)”. This cannot be undone.</p>
@@ -349,6 +361,37 @@ export default async function modView(root, { query }) {
       if (!(await confirmDialog(`Reset ${u.username}'s ratings?`, 'Every rating goes back to 1200 and the rating history is cleared. Their games are kept.', 'Reset ratings'))) return;
       act(() => post(`/api/admin/users/${enc}/reset-ratings`), `${u.username}'s ratings are reset.`);
     });
+    const gf = box.querySelector('[data-form="gift"]');
+    if (gf) {
+      const listEl = box.querySelector('.gift-list');
+      const kindName = (i) => (i.owner ? ' · owner' : i.special ? ' · prize' : ` · ${i.games} games`);
+      const fillItems = () => {
+        gf.item.innerHTML = String(html`${COSMETICS[gf.slot.value].items.slice(1).map((i) => html`<option value="${i.id}">${i.name}${kindName(i)}</option>`)}`);
+        const firstSpecial = COSMETICS[gf.slot.value].items.find((i) => i.special || i.owner);
+        if (firstSpecial) gf.item.value = firstSpecial.id;
+      };
+      const showGrants = (grants) => {
+        listEl.innerHTML = String(grants.length ? html`${grants.map((g) => html`<span class="gift-chip">${COSMETICS[g.slot]?.label}: <b>${g.name}</b>
+          <button type="button" class="gift-x" data-revoke="${g.slot}:${g.item}" title="Take it back">&times;</button></span>`)}` : 'Nothing given yet.');
+        listEl.querySelectorAll('[data-revoke]').forEach((b) => {
+          b.onclick = async () => {
+            const [slot, item] = b.dataset.revoke.split(':');
+            try { showGrants((await post(`/api/owner/users/${enc}/cosmetics`, { slot, item, revoke: true })).grants); toast('Taken back.', 'good'); } catch (err) { toast(err.message, 'error'); }
+          };
+        });
+      };
+      gf.slot.onchange = fillItems;
+      fillItems();
+      get(`/api/owner/users/${enc}/cosmetics`).then((r) => showGrants(r.grants)).catch(() => { listEl.textContent = ''; });
+      gf.onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          const r = await post(`/api/owner/users/${enc}/cosmetics`, { slot: gf.slot.value, item: gf.item.value });
+          showGrants(r.grants);
+          toast(`Given to ${u.username}.`, 'good');
+        } catch (err) { toast(err.message, 'error'); }
+      };
+    }
     box.querySelector('[data-form="delete"]')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
@@ -587,6 +630,8 @@ export default async function modView(root, { query }) {
       case 'tournament-create': return html`<span class="act">created the tournament</span> <a class="small" href="/tournament/${d.id}">${d.name}</a>`;
       case 'tournament-start': return html`<span class="act">started the tournament</span> <a class="small" href="/tournament/${d.id}">${d.name}</a> <span class="small muted">early</span>`;
       case 'tournament-cancel': return html`<span class="act act-bad">cancelled the tournament</span> <a class="small" href="/tournament/${d.id}">${d.name}</a>`;
+      case 'cosmetic-grant': return html`<span class="act">gave a cosmetic</span> <span class="small muted">“${d.name}” to</span>`;
+      case 'cosmetic-revoke': return html`<span class="act">took back a cosmetic</span> <span class="small muted">“${d.name}” from</span>`;
       case 'assist': return html`<span class="act">${d.enabled ? 'turned on' : 'turned off'} engine assist for</span>`;
       default: return a.action;
     }

@@ -143,7 +143,7 @@ test('streaks double points', async () => {
     const tid = r.body.tournament.id;
     await o.call('POST', `/api/tournaments/${tid}/join`);
     const uid = app.db.prepare("SELECT id FROM users WHERE username = 'boss'").get().id;
-    for (const s of [1, 1, 1, 0.5, 0, 1]) app.tournaments.score(tid, uid, s);
+    for (const s of [1, 1, 1, 0.5, 0, 1]) app.tournaments.score(tid, uid, s, true);
     const row = app.db.prepare('SELECT score, sheet FROM tournament_players WHERE user_id = ?').get(uid);
     assert.equal(row.sheet, '224202');
     assert.equal(row.score, 12);
@@ -168,7 +168,8 @@ test('cosmetics unlock with games played; owner has everything; staff get tags',
     assert.equal(r.status, 403);
     r = await p.call('POST', '/api/me/cosmetics', { nameColor: 'holo' });
     assert.equal(r.status, 403);
-    assert.match(r.body.error, /owner/);
+    r = await p.call('GET', '/api/me/cosmetics');
+    assert.ok(r.body.slots.every((s) => s.items.every((i) => i.kind === 'level')), 'owner and special items are hidden from players');
 
     // finishing games unlocks more
     const moves = ['f2f3', 'e7e5', 'g2g4', 'd8h4'];
@@ -199,6 +200,101 @@ test('cosmetics unlock with games played; owner has everything; staff get tags',
     r = await p.call('GET', '/api/users/boss');
     assert.equal(r.body.look.nameColor, undefined);
     assert.equal(r.body.look.role, 'admin');
+  } finally {
+    await app.stop();
+  }
+});
+
+test('swiss: rounds, byes, no repeat opponents, Buchholz, winner tag', async () => {
+  const app = await start();
+  try {
+    const names = ['boss', 'ann', 'ben', 'cat', 'dan'];
+    const cs = {};
+    for (const n of names) { cs[n] = client(app.base); await cs[n].call('POST', '/api/auth/register', { username: n, password: 'password1' }); }
+    let r = await cs.boss.call('POST', '/api/tournaments', { name: 'Swiss Cup', format: 'swiss', rounds: 3, minutes: 3, increment: 0 });
+    assert.equal(r.status, 200);
+    const tid = r.body.tournament.id;
+    assert.equal(r.body.tournament.format, 'swiss');
+    for (const n of names) await cs[n].call('POST', `/api/tournaments/${tid}/join`);
+    app.tournaments.roundGapMs = 0;
+    await cs.boss.call('POST', `/api/tournaments/${tid}/start`);
+    const byName = (id) => app.db.prepare('SELECT username FROM users WHERE id = ?').get(id).username;
+    const seen = new Set();
+    for (let round = 1; round <= 3; round++) {
+      app.tournaments.tick();
+      const t = app.db.prepare('SELECT current_round FROM tournaments WHERE id = ?').get(tid);
+      assert.equal(t.current_round, round);
+      const pairs = app.db.prepare('SELECT * FROM tournament_pairings WHERE tournament_id = ? AND round = ?').all(tid, round);
+      assert.equal(pairs.length, 3, 'two games and a bye');
+      assert.equal(pairs.filter((p) => p.black_id == null).length, 1);
+      for (const p of pairs.filter((x) => x.black_id)) {
+        const key = [p.white_id, p.black_id].sort().join(':');
+        assert.ok(!seen.has(key), 'nobody meets the same opponent twice');
+        seen.add(key);
+        // White wins every game
+        await cs[byName(p.white_id)].call('POST', `/api/games/${p.game_id}/move`, { uci: 'e2e4', ply: 0 });
+        await cs[byName(p.black_id)].call('POST', `/api/games/${p.game_id}/resign`);
+      }
+      app.tournaments.tick(); // notices the round is done
+    }
+    const byes = app.db.prepare('SELECT white_id FROM tournament_pairings WHERE tournament_id = ? AND black_id IS NULL').all(tid).map((p) => p.white_id);
+    assert.equal(new Set(byes).size, 3, 'a different player gets each bye');
+    app.tournaments.tick();
+    r = await cs.ann.call('GET', `/api/tournaments/${tid}`);
+    assert.equal(r.body.tournament.status, 'finished');
+    const st = r.body.standings;
+    assert.equal(st.reduce((a, p) => a + p.score, 0), 2 * 9, 'six games and three byes, a point each');
+    assert.ok(st.every((p) => typeof p.buchholz === 'number'));
+    assert.equal(r.body.tournament.winner, st[0].username);
+    assert.deepEqual(Object.keys(r.body.pairings), ['1', '2', '3']);
+    r = await cs.ann.call('GET', `/api/users/${st[0].username}`);
+    assert.equal(r.body.look.wins, 1, 'the winner gets a trophy tag');
+    // tournament games cannot be aborted
+    r = await cs.ann.call('POST', '/api/tournaments', { name: 'x', minutes: 3, increment: 0, duration: 20 });
+    assert.equal(r.status, 403);
+  } finally {
+    await app.stop();
+  }
+});
+
+test('the owner grants cosmetics; rating tags follow established ratings', async () => {
+  const app = await start();
+  try {
+    const owner = client(app.base), p = client(app.base);
+    await owner.call('POST', '/api/auth/register', { username: 'boss', password: 'password1' });
+    await p.call('POST', '/api/auth/register', { username: 'pia', password: 'password1' });
+    await p.listen();
+    let r = await p.call('POST', '/api/owner/users/boss/cosmetics', { slot: 'nameColor', item: 'holo' });
+    assert.equal(r.status, 403);
+    r = await owner.call('POST', '/api/owner/users/pia/cosmetics', { slot: 'nameColor', item: 'holo' });
+    assert.equal(r.status, 200);
+    await owner.call('POST', '/api/owner/users/pia/cosmetics', { slot: 'frame', item: 'champion' });
+    r = await p.call('GET', '/api/me/cosmetics');
+    const nc = r.body.slots.find((s) => s.slot === 'nameColor').items;
+    assert.ok(nc.find((i) => i.id === 'holo' && i.unlocked && i.granted));
+    assert.ok(!nc.find((i) => i.id === 'molten'), 'other owner items stay hidden');
+    r = await p.call('POST', '/api/me/cosmetics', { nameColor: 'holo', frame: 'champion' });
+    assert.equal(r.status, 200);
+    await new Promise((res) => setTimeout(res, 50));
+    assert.ok(p.events.some((e) => e.ev === 'gift'));
+    r = await owner.call('POST', '/api/owner/users/pia/cosmetics', { slot: 'nameColor', item: 'holo', revoke: true });
+    assert.equal(r.body.grants.length, 1);
+    r = await p.call('GET', '/api/users/pia');
+    assert.equal(r.body.look.nameColor, undefined, 'revoked: back to plain');
+    assert.equal(r.body.look.frame, 'champion');
+
+    // rating tags need an established rating
+    const uid = app.db.prepare("SELECT id FROM users WHERE username = 'pia'").get().id;
+    app.db.prepare("INSERT INTO ratings (user_id, category, rating, games, peak) VALUES (?, 'blitz', 2050, 5, 2050)").run(uid);
+    r = await p.call('GET', '/api/users/pia');
+    assert.equal(r.body.look.rank, undefined, 'five games is not enough');
+    app.db.prepare("UPDATE ratings SET games = 12 WHERE user_id = ?").run(uid);
+    r = await p.call('GET', '/api/users/pia');
+    assert.equal(r.body.look.rank, 'master');
+    await p.call('POST', '/api/me/cosmetics', { hideRatingTag: true });
+    r = await p.call('GET', '/api/users/pia');
+    assert.equal(r.body.look.rank, undefined, 'players can hide it');
+    p.close();
   } finally {
     await app.stop();
   }

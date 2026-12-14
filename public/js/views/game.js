@@ -220,7 +220,8 @@ export default async function gameView(root, { id }) {
     const parts = [];
     const active = s.status === 'active';
     if (you && active) {
-      if (s.moves.length < 2) parts.push(html`<button class="btn" data-a="abort">${icon('x')} Abort</button>`);
+      if (s.moves.length < 2 && !s.tournamentId) parts.push(html`<button class="btn" data-a="abort">${icon('x')} Abort</button>`);
+      else if (s.moves.length < 2) parts.push(html`<button class="btn btn-danger" data-a="resign" title="Resign">${icon('flag')} ${resignArmed ? 'Sure?' : 'Resign'}</button>`);
       else {
         parts.push(html`<button class="btn" data-a="draw" ${s.drawOffer === you ? 'disabled' : ''} title="Offer a draw">${icon('half')} ${s.drawOffer === you ? 'Offered' : 'Draw'}</button>`);
         parts.push(html`<button class="btn btn-danger" data-a="resign" title="Resign">${icon('flag')} ${resignArmed ? 'Sure?' : 'Resign'}</button>`);

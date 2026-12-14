@@ -500,6 +500,22 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
   route('GET', '/api/me/cosmetics', (ctx) => games.looks.mine(requireUser(ctx).id));
   route('POST', '/api/me/cosmetics', async (ctx) => games.looks.set(requireUser(ctx).id, await ctx.body()));
 
+  // the owner hands out cosmetics
+  route('GET', '/api/owner/users/:name/cosmetics', (ctx) => {
+    mod.require(ctx.user, 'owner');
+    const u = mod.userByName(ctx.params.name);
+    return { grants: games.looks.grants(u.id) };
+  });
+  route('POST', '/api/owner/users/:name/cosmetics', async (ctx) => {
+    mod.require(ctx.user, 'owner');
+    const u = mod.userByName(ctx.params.name);
+    const { slot, item, revoke } = await ctx.body();
+    const it = revoke ? games.looks.revoke(u.id, String(slot), String(item)) : games.looks.grant(ctx.user.id, u.id, String(slot), String(item));
+    mod.log(ctx.user, revoke ? 'cosmetic-revoke' : 'cosmetic-grant', u, { slot, item, name: it?.name ?? item });
+    if (!revoke) notifyUser(u.id, 'gift', { slot, item, name: it.name });
+    return { grants: games.looks.grants(u.id) };
+  });
+
   // tournaments
   route('GET', '/api/tournaments', () => tournaments.list());
   route('POST', '/api/tournaments', async (ctx) => ({ tournament: tournaments.create(requireUser(ctx), await ctx.body()) }));

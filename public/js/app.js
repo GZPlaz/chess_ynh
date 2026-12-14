@@ -59,7 +59,14 @@ function connectEvents() {
       toast(html`${icon('bell', 15)} <b>${n.title}</b>${n.body ? html`<br><span class="toast-sub">${n.body.length > 120 ? n.body.slice(0, 117) + '…' : n.body}</span>` : ''}`, 'info', 6000);
     },
     site: (data) => { setSite(data); },
+    gift: (g) => {
+      sound.notify();
+      refreshMe().catch(() => {});
+      toast(html`🎁 The owner gave you <b>${g.name}</b>. <a href="/customize">Wear it →</a>`, 'good', 9000);
+    },
     tournament: (t) => {
+      if (t.won) { sound.notify(); toast(html`🏆 You won <b>${t.name}</b>! A trophy now sits next to your name.`, 'good', 10000); refreshMe().catch(() => {}); return; }
+      if (t.bye) { toast(html`You have a bye in round ${t.round} of <b>${t.name}</b>: a free point. Next round soon.`, 'info', 8000); return; }
       if (!t.started) return;
       sound.notify();
       if (location.pathname !== `/tournament/${t.id}`) {

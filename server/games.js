@@ -345,13 +345,14 @@ export class GameManager {
   resign(g, user) {
     const color = this.requirePlayer(g, user);
     this.requireActive(g);
-    if (g.moves.length < 2) return this.abort(g, user);
+    if (g.moves.length < 2 && !g.tournamentId) return this.abort(g, user);
     this.end(g, color === 'w' ? '0-1' : '1-0', 'resignation');
   }
 
   abort(g, user) {
     this.requirePlayer(g, user);
     this.requireActive(g);
+    if (g.tournamentId) throw new HttpError(409, 'Tournament games cannot be aborted. You can resign instead.');
     if (g.moves.length >= 2) throw new HttpError(409, 'Too late to abort, you can resign instead.');
     this.end(g, '*', 'aborted', true);
   }

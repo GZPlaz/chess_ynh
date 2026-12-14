@@ -161,6 +161,26 @@ export function openDb(file) {
       PRIMARY KEY (tournament_id, user_id)
     );
   `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS tournament_pairings (
+      id INTEGER PRIMARY KEY,
+      tournament_id TEXT NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
+      round INTEGER NOT NULL,
+      white_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      black_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      game_id TEXT,
+      result TEXT
+    );
+    CREATE INDEX IF NOT EXISTS tournament_pairings_t ON tournament_pairings(tournament_id, round);
+    CREATE TABLE IF NOT EXISTS cosmetic_grants (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      slot TEXT NOT NULL,
+      item TEXT NOT NULL,
+      granted_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, slot, item)
+    );
+  `);
   migrate(db);
   return db;
 }
@@ -181,6 +201,13 @@ function migrate(db) {
     db.exec(`UPDATE users SET games_played = (SELECT COUNT(*) FROM games g
       WHERE (g.white_id = users.id OR g.black_id = users.id) AND g.status = 'ended')`);
   }
+  const tcols = new Set(db.prepare('PRAGMA table_info(tournaments)').all().map((c) => c.name));
+  const addT = (name, def) => { if (!tcols.has(name)) db.exec(`ALTER TABLE tournaments ADD COLUMN ${name} ${def}`); };
+  addT('format', "TEXT NOT NULL DEFAULT 'arena'");
+  addT('rounds', 'INTEGER NOT NULL DEFAULT 0');
+  addT('current_round', 'INTEGER NOT NULL DEFAULT 0');
+  addT('round_done_at', 'INTEGER');
+  addT('winner_id', 'INTEGER REFERENCES users(id) ON DELETE SET NULL');
   const gcols = new Set(db.prepare('PRAGMA table_info(games)').all().map((c) => c.name));
   if (!gcols.has('tournament_id')) db.exec('ALTER TABLE games ADD COLUMN tournament_id TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS games_tournament ON games(tournament_id)');
