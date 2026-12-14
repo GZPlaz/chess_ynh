@@ -1,6 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import { openDb, ensureOwner } from './db.js';
@@ -41,6 +42,21 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8',
 };
 export const BOT_GAME_TTL_MS = 12 * 3600000;
+
+// A fingerprint of the code sent to browsers. Every response carries it, so
+// a page still running code from before an upgrade notices and reloads.
+function buildId() {
+  const h = crypto.createHash('sha256');
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const f = path.join(dir, e.name);
+      if (e.isDirectory()) { if (e.name !== 'vendor') walk(f); } else { h.update(e.name); h.update(fs.readFileSync(f)); }
+    }
+  };
+  for (const d of ['public', 'shared']) walk(path.join(ROOT, d));
+  return h.digest('hex').slice(0, 12);
+}
+const BUILD = buildId();
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -584,7 +600,12 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
 
   // ---------------------------------------------------------------- static
 
-  const indexHtml = () => fs.readFileSync(path.join(ROOT, 'public', 'index.html'));
+  // The app shell names the build, and loads the app under it so no cache
+  // can hand an old copy to a new page.
+  const indexHtml = () => fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8')
+    .replace('<script type="module" src="/js/app.js"></script>',
+      `<meta name="rookery-build" content="${BUILD}">\n  <script type="module" src="/js/app.js?v=${BUILD}"></script>`)
+    .replace('href="/css/app.css"', `href="/css/app.css?v=${BUILD}"`);
 
   function serveStatic(req, res, pathname) {
     let decoded;
@@ -685,6 +706,7 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
   }
 
   const server = http.createServer((req, res) => {
+    res.setHeader('X-Rookery-Build', BUILD);
     handle(req, res).catch((err) => {
       if (err instanceof HttpError) {
         if (!res.headersSent) sendJson(res, err.status, { error: err.message, ...err.extra });
