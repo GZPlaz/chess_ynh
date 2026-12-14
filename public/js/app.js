@@ -1,5 +1,5 @@
 import { get, post, stream } from './api.js';
-import { html, raw, el, icon, avatar, nameTag, toast, modal, timeAgo, CATEGORY_NAMES } from './dom.js';
+import { html, raw, el, icon, avatar, nameTag, toast, modal, timeAgo, POOL_NAMES } from './dom.js';
 import { applyTheme, settings } from './settings.js';
 import { sound } from './sound.js';
 
@@ -59,6 +59,12 @@ function connectEvents() {
       toast(html`${icon('bell', 15)} <b>${n.title}</b>${n.body ? html`<br><span class="toast-sub">${n.body.length > 120 ? n.body.slice(0, 117) + '…' : n.body}</span>` : ''}`, 'info', 6000);
     },
     site: (data) => { setSite(data); },
+    // A new season began: seasonal ratings start over.
+    season: ({ season }) => {
+      if (!store.me) return;
+      refreshMe().catch(() => {});
+      toast(html`${icon('season', 15)} <b>${season.name}</b> has begun. Seasonal ratings start fresh. <a href="/leaderboard">Leaderboard →</a>`, 'info', 9000);
+    },
     gift: (g) => {
       sound.notify();
       refreshMe().catch(() => {});
@@ -285,7 +291,7 @@ function renderNav() {
         <button class="who" aria-haspopup="true">
           ${avatar(me.username, 30, null, me.look)}
           <span class="name">${nameTag(me.username, me.look, { link: false, tag: false })}</span>
-          <span class="r num" title="${CATEGORY_NAMES[shownCat]} rating (change it in Settings)">${icon(shownCat, 13)}${me.ratings[shownCat].rating}</span>
+          <span class="r num" title="${POOL_NAMES[shownCat]} rating${shownCat === 'season' && me.season ? `, ${me.season.name}` : ''} (change it in Settings)">${icon(shownCat, 13)}${me.ratings[shownCat].rating}</span>
         </button>` : html`
         <a class="btn btn-ghost btn-sm" href="/login">Log in</a>
         <a class="btn btn-primary btn-sm" href="/signup">Sign up</a>`}

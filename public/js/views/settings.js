@@ -1,5 +1,5 @@
 import { post } from '../api.js';
-import { html, el, toast, icon, CATEGORY_NAMES } from '../dom.js';
+import { html, el, toast, icon, POOL_NAMES, POOL_HELP } from '../dom.js';
 import { settings, BOARD_THEMES, RATING_CHOICES } from '../settings.js';
 import { store } from '../app.js';
 import { Board } from '../board.js';
@@ -31,8 +31,8 @@ export default function settingsView(root) {
         <div class="card">
           <h2>Rating</h2>
           <div class="field"><span>Rating shown next to your name</span>
-            <div class="seg" data-rating>${RATING_CHOICES.map((c) => html`<button data-v="${c}">${icon(c, 15)} ${CATEGORY_NAMES[c]}</button>`)}</div>
-            <p class="faint small" style="margin:8px 0 0">Also the leaderboard you see first. Your other ratings are on your profile.</p>
+            <div class="seg" data-rating>${RATING_CHOICES.map((c) => html`<button data-v="${c}" title="${POOL_HELP[c]}">${icon(c, 15)} ${POOL_NAMES[c]}</button>`)}</div>
+            <p class="faint small" style="margin:8px 0 0">Also the leaderboard you see first. Both ratings are on your profile.</p>
           </div>
         </div>
         <div class="card">

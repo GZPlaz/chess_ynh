@@ -6,7 +6,7 @@
 // than this one game in. Later games move it as usual.
 
 import { Worker } from 'node:worker_threads';
-import { CATEGORIES } from './util.js';
+import { currentSeason, seasonKey } from './seasons.js';
 import { getRating } from './ratings.js';
 
 const MIN_MOVES = 10;        // their own moves; shorter games say too little
@@ -91,7 +91,8 @@ export class Placement {
       const still = this.db.prepare('SELECT placed FROM users WHERE id = ?').get(userId);
       if (!still || still.placed) return null;
       const now = Date.now();
-      for (const c of CATEGORIES) {
+      // Both ratings: all-time and the current season.
+      for (const c of ['alltime', seasonKey(currentSeason(this.db, now).id)]) {
         const cur = getRating(this.db, userId, c);
         if (cur.games > 1) continue; // already settled by real games
         this.db.prepare(`INSERT INTO ratings (user_id, category, rating, games, peak) VALUES (?, ?, ?, 0, ?)

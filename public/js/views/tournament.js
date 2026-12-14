@@ -2,7 +2,7 @@
 // While you have joined and this page is open you get paired automatically.
 
 import { get, post } from '../api.js';
-import { html, el, icon, avatar, nameTag, tcLabel, toast, modal, CATEGORY_NAMES } from '../dom.js';
+import { html, el, icon, avatar, nameTag, tcLabel, toast, modal, CATEGORY_NAMES, POOL_NAMES } from '../dom.js';
 import { store, navigate } from '../app.js';
 import { when, countdown } from './tournaments.js';
 
@@ -106,7 +106,7 @@ export default async function tournament(root, { id }) {
         <div class="grow">
           <div class="small muted"><a href="/tournaments">Tournaments</a> /</div>
           <h1>${t.name}</h1>
-          <div class="muted"><span class="fmt fmt-${t.format}">${t.format === 'swiss' ? 'Swiss' : 'Arena'}</span> ${icon(t.category, 15)} ${tcLabel(t.initialMs, t.incrementMs)} ${CATEGORY_NAMES[t.category]} · ${t.rated ? 'Rated' : 'Casual'} · ${t.format === 'swiss' ? `${t.rounds} rounds` : `${Math.round((t.endsAt - t.startsAt) / 60000)} minutes`} · ${t.players} ${t.players === 1 ? 'player' : 'players'}${t.createdBy ? html` · by ${t.createdBy}` : ''}</div>
+          <div class="muted"><span class="fmt fmt-${t.format}">${t.format === 'swiss' ? 'Swiss' : 'Arena'}</span> ${icon(t.category, 15)} ${tcLabel(t.initialMs, t.incrementMs)} ${CATEGORY_NAMES[t.category]} · ${t.rated ? `Rated, ${POOL_NAMES[t.pool].toLowerCase()}` : 'Casual'} · ${t.format === 'swiss' ? `${t.rounds} rounds` : `${Math.round((t.endsAt - t.startsAt) / 60000)} minutes`} · ${t.players} ${t.players === 1 ? 'player' : 'players'}${t.createdBy ? html` · by ${t.createdBy}` : ''}</div>
           ${t.description ? html`<p class="t-desc">${t.description}</p>` : ''}
         </div>
         <div class="t-status">${statusLine(t)}</div>

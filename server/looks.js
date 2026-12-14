@@ -4,6 +4,7 @@
 
 import { COSMETICS, SLOTS, DEFAULT_LOOK, findItem, isUnlocked, effectiveLook, levelFor, ratingTagFor, RATED_GAMES_FOR_TAG } from '../shared/cosmetics.js';
 import { HttpError } from './util.js';
+import { currentSeason, seasonKey } from './seasons.js';
 
 function parse(json) {
   try { const v = JSON.parse(json || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
@@ -14,7 +15,7 @@ export class Looks {
     this.db = db;
     this.userStmt = db.prepare('SELECT role, cosmetics, games_played FROM users WHERE id = ?');
     this.grantStmt = db.prepare('SELECT slot, item FROM cosmetic_grants WHERE user_id = ?');
-    this.bestStmt = db.prepare(`SELECT MAX(rating) AS r FROM ratings WHERE user_id = ? AND category IN ('bullet', 'blitz', 'rapid') AND games >= ${RATED_GAMES_FOR_TAG}`);
+    this.bestStmt = db.prepare(`SELECT MAX(rating) AS r FROM ratings WHERE user_id = ? AND (category = 'alltime' OR category = ?) AND games >= ${RATED_GAMES_FOR_TAG}`);
     this.winsStmt = db.prepare("SELECT COUNT(*) AS n FROM tournaments WHERE winner_id = ? AND status = 'finished'");
   }
 
@@ -34,7 +35,7 @@ export class Looks {
     for (const s of SLOTS) if (look[s] !== DEFAULT_LOOK[s]) out[s] = look[s];
     if (row.role && row.role !== 'user') out.role = row.role;
     if (!prefs.hideRatingTag) {
-      const best = this.bestStmt.get(userId).r;
+      const best = this.bestStmt.get(userId, seasonKey(currentSeason(this.db).id)).r;
       const tag = best != null ? ratingTagFor(best) : null;
       if (tag) out.rank = tag.id;
     }
@@ -62,7 +63,7 @@ export class Looks {
           unlocked: isUnlocked(i, who, slot),
         })),
     }));
-    const best = this.bestStmt.get(userId).r;
+    const best = this.bestStmt.get(userId, seasonKey(currentSeason(this.db).id)).r;
     return {
       games: row.games_played, role: row.role, ...levelFor(row.games_played), chosen, slots,
       hideRatingTag: !!prefs.hideRatingTag,

@@ -1,5 +1,5 @@
 import { get, post, del } from '../api.js';
-import { html, el, avatar, copyText, toast, icon, CATEGORY_NAMES } from '../dom.js';
+import { html, el, avatar, copyText, toast, icon, CATEGORY_NAMES, POOL_NAMES } from '../dom.js';
 import { store, navigate } from '../app.js';
 
 export default async function challenge(root, { code }) {
@@ -28,7 +28,7 @@ export default async function challenge(root, { code }) {
         <div class="row" style="justify-content:center;gap:8px;margin-top:6px"><div class="spinner"></div><span class="faint">This page will move on by itself.</span></div>
         <p style="margin-top:22px"><button class="btn btn-ghost btn-sm" data-cancel>Cancel challenge</button></p>` : html`
         <h1 style="margin-top:14px">${c.username} challenges you</h1>
-        <p class="muted">${c.tc.replace('+', ' + ')} ${CATEGORY_NAMES[c.category]} · ${c.rated ? 'rated' : 'casual'} · you play ${yourColor}</p>
+        <p class="muted">${c.tc.replace('+', ' + ')} ${CATEGORY_NAMES[c.category]} · ${c.rated ? `rated (${c.pool === 'any' ? 'all-time or seasonal, whichever is closer' : POOL_NAMES[c.pool].toLowerCase()})` : 'casual'} · you play ${yourColor}</p>
         ${store.me ? html`<button class="btn btn-green btn-big" data-accept style="margin-top:10px">Accept and play</button>`
           : html`<p style="margin-top:16px"><a class="btn btn-primary" href="/signup?next=/challenge/${c.code}">Sign up to play</a>
             <a class="btn" href="/login?next=/challenge/${c.code}">Log in</a></p>`}`}

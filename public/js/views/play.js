@@ -1,5 +1,5 @@
 import { post, del } from '../api.js';
-import { html, el, icon, avatar, nameTag, toast, modal, CATEGORY_NAMES } from '../dom.js';
+import { html, el, icon, avatar, nameTag, toast, modal, CATEGORY_NAMES, POOL_NAMES, POOL_HELP } from '../dom.js';
 import { store, navigate } from '../app.js';
 import { sound } from '../sound.js';
 
@@ -24,6 +24,9 @@ export default async function play(root, { query }) {
   }
 
   let rated = localStorage.getItem('rk.rated') !== '0';
+  // Which rating a rated game counts for: 'alltime', 'season' or 'any'.
+  let pool = ['alltime', 'season', 'any'].includes(localStorage.getItem('rk.pool')) ? localStorage.getItem('rk.pool') : 'any';
+  const me = store.me;
   let seeking = null; // { tc, since }
   const page = el(html`<div class="page">
     <div class="page-title"><h1>Play online</h1><span class="muted">Pick a time control and we will find you an opponent.</span></div>
@@ -36,10 +39,18 @@ export default async function play(root, { query }) {
               <button data-rated="1">Rated</button><button data-rated="0">Casual</button>
             </div>
           </div>
+          <div class="pool-pick">
+            <div class="row between row-wrap" style="gap:8px">
+              <span class="label" style="margin:0">Counts for</span>
+              <div class="seg seg-sm" role="group" aria-label="Which rating">
+                ${['alltime', 'season', 'any'].map((p) => html`<button data-pool="${p}" title="${POOL_HELP[p]}">${p === 'any' ? icon('dynamic', 14) : icon(p, 14)} ${POOL_NAMES[p]}</button>`)}
+              </div>
+            </div>
+            <p class="faint small pool-note"></p>
+          </div>
           <div class="seek-state"></div>
           ${GROUPS.map(([cat, tcs]) => html`<div class="tc-group">
-            <div class="label">${icon(cat, 14)} ${CATEGORY_NAMES[cat]}
-              <span class="faint" style="text-transform:none;letter-spacing:0;font-weight:400">· your rating ${store.me.ratings[cat].rating}</span></div>
+            <div class="label">${icon(cat, 14)} ${CATEGORY_NAMES[cat]}</div>
             <div class="quick q4">${tcs.map((tc) => html`<button data-tc="${tc}"><span class="tc">${tc.replace('+', ' + ')}</span><span class="cat">${tcHint(tc)}</span></button>`)}</div>
           </div>`)}
         </div>
@@ -53,17 +64,33 @@ export default async function play(root, { query }) {
           <div class="card-head"><h3>Open seeks</h3><span class="faint small">People waiting for a game</span></div>
           <table class="table seeks" style="margin-top:8px"><tbody></tbody></table>
         </div>
-        <p class="faint small">Rated games change your rating for that speed. Starting rating is 1200; your first 30 games move it faster while we figure out where you belong.</p>
+        <div class="card">
+          <h3 style="margin:0 0 8px">Your ratings</h3>
+          <div class="row between" style="padding:4px 0"><span class="row">${icon('alltime', 16)} All-time</span><b class="num">${me.ratings.alltime.rating}</b></div>
+          <div class="row between" style="padding:4px 0"><span class="row">${icon('season', 16)} Seasonal${me.season ? html` <span class="faint small">${me.season.name}</span>` : ''}</span><b class="num">${me.ratings.season.rating}</b></div>
+          <p class="faint small" style="margin:10px 0 0">One rating for every speed. A rated game counts for one of the two. When you and your opponent asked for different ones,
+            the game is <b>Dynamic</b>: it counts for the rating where you two are closest, so it stays fair for both.</p>
+        </div>
       </div>
     </div>
   </div>`);
   root.append(page);
 
   const seekState = page.querySelector('.seek-state');
-  const renderRated = () => page.querySelectorAll('[data-rated]').forEach((b) => b.classList.toggle('on', (b.dataset.rated === '1') === rated));
+  const renderRated = () => {
+    page.querySelectorAll('[data-rated]').forEach((b) => b.classList.toggle('on', (b.dataset.rated === '1') === rated));
+    page.querySelectorAll('[data-pool]').forEach((b) => b.classList.toggle('on', b.dataset.pool === pool));
+    page.querySelector('.pool-pick').hidden = !rated;
+    page.querySelector('.pool-note').textContent = pool === 'any'
+      ? 'You take whichever rating your opponent asked for.'
+      : `${POOL_HELP[pool]} Paired with someone who wants the other rating, the game turns Dynamic.`;
+  };
   renderRated();
   page.querySelectorAll('[data-rated]').forEach((b) => {
     b.onclick = () => { rated = b.dataset.rated === '1'; localStorage.setItem('rk.rated', rated ? '1' : '0'); renderRated(); };
+  });
+  page.querySelectorAll('[data-pool]').forEach((b) => {
+    b.onclick = () => { pool = b.dataset.pool; localStorage.setItem('rk.pool', pool); renderRated(); if (seeking) { const tc = seeking.tc; cancel().then(() => seek(tc)); } };
   });
 
   function renderSeeking() {
@@ -72,7 +99,7 @@ export default async function play(root, { query }) {
     const secs = Math.floor((Date.now() - seeking.since) / 1000);
     seekState.innerHTML = String(html`<div class="seeking" style="margin-bottom:16px">
       <div class="spinner"></div>
-      <div class="grow"><b>Looking for an opponent…</b><div class="small muted">${seeking.tc.replace('+', ' + ')} · ${rated ? 'rated' : 'casual'} · ${secs}s</div></div>
+      <div class="grow"><b>Looking for an opponent…</b><div class="small muted">${seeking.tc.replace('+', ' + ')} · ${rated ? `rated, ${POOL_NAMES[pool].toLowerCase()}` : 'casual'} · ${secs}s</div></div>
       <button class="btn btn-sm" data-cancel>Cancel</button></div>`);
     seekState.querySelector('[data-cancel]').onclick = cancel;
   }
@@ -81,7 +108,7 @@ export default async function play(root, { query }) {
     if (seeking?.tc === tc) return cancel();
     if (!store.connected) { toast('Still connecting, try again in a moment.'); return; }
     try {
-      const r = await post('/api/seeks', { tc, rated });
+      const r = await post('/api/seeks', { tc, rated, pool });
       if (r.gameId) { sound.notify(); navigate(`/game/${r.gameId}`); return; }
       seeking = { tc, since: Date.now() };
       renderSeeking();
@@ -122,7 +149,7 @@ export default async function play(root, { query }) {
     tbody.innerHTML = String(html`${list.map((s) => html`<tr>
       <td><span class="who">${avatar(s.username, 26, null, s.look)} ${nameTag(s.username, s.look, { link: false })}</span></td>
       <td class="num">${s.rating}</td>
-      <td class="num">${s.tc.replace('+', ' + ')}<div class="faint small">${s.rated ? 'rated' : 'casual'}</div></td>
+      <td class="num">${s.tc.replace('+', ' + ')}<div class="faint small">${s.rated ? html`rated · <span class="pool-chip pool-${s.pool}">${POOL_NAMES[s.pool]}</span>` : 'casual'}</div></td>
       <td class="r">${s.username === store.me.username ? html`<span class="faint small">you</span>` : html`<button class="btn btn-sm btn-green" data-accept="${s.id}">Play</button>`}</td>
     </tr>`)}`);
   }
@@ -148,6 +175,9 @@ export default async function play(root, { query }) {
         <div class="seg" data-color><button data-c="white">White</button><button data-c="random" class="on">Random</button><button data-c="black">Black</button></div>
       </label>
       <label class="check"><input type="checkbox" name="rated"> Rated game</label>
+      <label class="field" data-poolfield hidden style="margin-top:10px"><span>Counts for</span>
+        <select class="input" name="pool">${['any', 'season', 'alltime'].map((p) => html`<option value="${p}">${POOL_NAMES[p]}: ${POOL_HELP[p]}</option>`)}</select>
+      </label>
       <div class="out" style="margin-top:12px"></div>
       <button class="btn btn-primary btn-block" data-make style="margin-top:8px">Create link</button>
     </div>`);
@@ -155,12 +185,14 @@ export default async function play(root, { query }) {
     box.querySelectorAll('[data-c]').forEach((b) => {
       b.onclick = (e) => { e.preventDefault(); color = b.dataset.c; box.querySelectorAll('[data-c]').forEach((x) => x.classList.toggle('on', x === b)); };
     });
+    const ratedBox = box.querySelector('[name=rated]');
+    ratedBox.onchange = () => { box.querySelector('[data-poolfield]').hidden = !ratedBox.checked; };
     const m = modal(box);
     box.querySelector('[data-make]').onclick = async (e) => {
       e.target.disabled = true;
       try {
         const { challenge } = await post('/api/challenges', {
-          tc: box.querySelector('[name=tc]').value, color, rated: box.querySelector('[name=rated]').checked,
+          tc: box.querySelector('[name=tc]').value, color, rated: ratedBox.checked, pool: box.querySelector('[name=pool]').value,
         });
         m.close();
         navigate(`/challenge/${challenge.code}`);

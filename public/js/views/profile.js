@@ -1,5 +1,5 @@
 import { get, patch } from '../api.js';
-import { html, el, icon, avatar, nameTag, timeAgo, tcLabel, toast, CATEGORY_NAMES } from '../dom.js';
+import { html, el, icon, avatar, nameTag, timeAgo, tcLabel, toast, POOL_NAMES, poolLabel } from '../dom.js';
 import { store, navigate, isStaff } from '../app.js';
 import { openReport } from '../report.js';
 
@@ -18,7 +18,7 @@ export function gameRow(g) {
     <td>${opp.bot ? html`<span class="who">${avatar(opp.username, 24, { color: '#5b7f9a' })} ${opp.username}</span>`
       : html`<span class="who">${avatar(opp.username, 24, null, opp.look)} ${nameTag(opp.username, opp.look)}</span>`}
       <span class="faint small num">${opp.rating ?? ''}</span></td>
-    <td class="small muted">${icon(g.category === 'computer' ? 'computer' : g.category, 15)} ${tcLabel(g.initialMs, g.incrementMs)}${g.rated ? '' : html` <span class="faint">· casual</span>`}</td>
+    <td class="small muted">${icon(g.category === 'computer' ? 'computer' : g.category, 15)} ${tcLabel(g.initialMs, g.incrementMs)}${g.rated ? (g.pool ? html` <span class="pool-chip pool-${g.pool}" title="${poolLabel(g)}">${g.dynamic ? icon('dynamic', 11) : ''}${g.pool === 'season' ? 'S' : 'A'}</span>` : '') : html` <span class="faint">· casual</span>`}</td>
     <td class="small muted num">${g.moves} ${g.moves === 1 ? 'move' : 'moves'}</td>
     <td class="small num">${diff != null ? html`<span class="pdiff ${diff >= 0 ? 'up' : 'down'}">${diff >= 0 ? '+' : ''}${diff}</span>` : ''}</td>
     <td class="r small faint">${timeAgo(g.endedAt || g.createdAt)}</td>
@@ -32,7 +32,7 @@ export default async function profile(root, { name }) {
     return;
   }
   const mine = store.me?.username === p.username;
-  let cat = ['blitz', 'bullet', 'rapid'].sort((a, b) => p.ratings[b].games - p.ratings[a].games)[0];
+  let cat = p.ratings.season.games ? 'season' : 'alltime';
   let filter = 'all';
   let before = null;
   const s = p.stats;
@@ -52,13 +52,19 @@ export default async function profile(root, { name }) {
     ${p.banned ? html`<div class="notice notice-bad">This account has been closed for breaking the rules. Its games were cancelled and opponents got their rating back.</div>` : ''}
     <div class="cols">
       <div class="stack">
-        <div class="ratings">${['bullet', 'blitz', 'rapid', 'computer'].map((c) => html`
+        <div class="ratings ratings-2">${['alltime', 'season'].map((c) => html`
           <button class="rcard" data-cat="${c}" style="text-align:left;cursor:pointer">
-            <div class="label">${icon(c, 14)} ${CATEGORY_NAMES[c]}</div>
+            <div class="label">${icon(c, 14)} ${POOL_NAMES[c]}${c === 'season' && p.season ? html` <span class="faint" style="text-transform:none;letter-spacing:0">· ${p.season.name}</span>` : ''}</div>
             <div class="rnum num">${p.ratings[c].rating}${p.ratings[c].games < 10 ? html`<span class="faint" title="Provisional">?</span>` : ''}</div>
-            <div class="rmeta num">${p.ratings[c].games} games · best ${p.ratings[c].peak}</div>
+            <div class="rmeta num">${p.ratings[c].games} ${p.ratings[c].games === 1 ? 'game' : 'games'} · best ${p.ratings[c].peak}</div>
           </button>`)}
         </div>
+        ${p.pastSeasons?.length ? html`<div class="card past-seasons">
+          <h3 style="margin:0 0 8px">Past seasons</h3>
+          ${p.pastSeasons.map((x) => html`<a class="row between rowlink" href="/leaderboard?p=season&s=${x.id}">
+            <span class="row">${icon('season', 15)} ${x.name}</span>
+            <span class="num"><b>${x.rating}</b> <span class="faint small">· ${x.games} ${x.games === 1 ? 'game' : 'games'} · best ${x.peak}</span></span></a>`)}
+        </div>` : ''}
         <div class="card">
           <div class="card-head"><h3 class="chart-title"></h3></div>
           <div class="chart-box"></div>
@@ -116,10 +122,11 @@ export default async function profile(root, { name }) {
   // chart
   function renderChart() {
     page.querySelectorAll('[data-cat]').forEach((b) => b.style.borderColor = b.dataset.cat === cat ? 'var(--accent)' : '');
-    page.querySelector('.chart-title').textContent = `${CATEGORY_NAMES[cat]} rating over time`;
-    const pts = [{ rating: 1200, at: p.createdAt }, ...p.history[cat]];
+    page.querySelector('.chart-title').textContent = cat === 'season' && p.season ? `Seasonal rating, ${p.season.name}` : 'All-time rating over time';
+    // The seasonal history starts with the point the season began from.
+    const pts = cat === 'season' ? p.history.season : [{ rating: 1200, at: p.createdAt }, ...p.history.alltime];
     page.querySelector('.chart-box').innerHTML = pts.length < 2
-      ? '<div class="empty-state small">No rated games at this speed yet.</div>'
+      ? `<div class="empty-state small">No ${cat === 'season' ? 'seasonal' : 'all-time'} games yet.</div>`
       : ratingChart(pts);
   }
   page.querySelectorAll('[data-cat]').forEach((b) => { b.onclick = () => { cat = b.dataset.cat; renderChart(); }; });

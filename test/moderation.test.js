@@ -56,7 +56,7 @@ function client(base) {
 
 // White plays e4, Black plays e5, then `loser` resigns. Returns the game id.
 async function playRated(white, black, loser) {
-  let r = await white.call('POST', '/api/challenges', { tc: '3+2', color: 'white', rated: true });
+  let r = await white.call('POST', '/api/challenges', { tc: '3+2', color: 'white', rated: true, pool: 'season' });
   r = await black.call('POST', `/api/challenges/${r.body.challenge.code}/accept`);
   const id = r.body.gameId;
   await white.call('POST', `/api/games/${id}/move`, { uci: 'e2e4', ply: 0 });
@@ -65,7 +65,7 @@ async function playRated(white, black, loser) {
   return id;
 }
 
-const blitz = async (c) => (await c.call('GET', '/api/me')).body.user.ratings.blitz;
+const blitz = async (c) => (await c.call('GET', '/api/me')).body.user.ratings.season;
 
 test('reports, bans, refunds, roles, ratings and engine assist', async () => {
   const app = await start();
@@ -109,7 +109,7 @@ test('reports, bans, refunds, roles, ratings and engine assist', async () => {
     assert.equal((await mia.call('GET', '/api/me')).body.user.openReports, 2);
 
     // mods cannot touch ratings, roles or people above them
-    r = await mia.call('POST', '/api/admin/users/bob/rating', { category: 'blitz', rating: 2000 });
+    r = await mia.call('POST', '/api/admin/users/bob/rating', { category: 'season', rating: 2000 });
     assert.equal(r.status, 403);
     r = await mia.call('POST', '/api/mod/users/olive/ban', { reason: 'x' });
     assert.equal(r.status, 403);
@@ -147,7 +147,7 @@ test('reports, bans, refunds, roles, ratings and engine assist', async () => {
     assert.match(r.body.error, /engine/);
     r = await bob.call('GET', '/api/users/alice');
     assert.equal(r.body.banned, true);
-    r = await bob.call('GET', '/api/leaderboard?category=blitz');
+    r = await bob.call('GET', '/api/leaderboard?pool=season');
     assert.deepEqual(r.body.players, [], 'banned players leave the leaderboard and refunded games no longer count');
 
     // banning twice fails; unban restores login only
@@ -162,16 +162,16 @@ test('reports, bans, refunds, roles, ratings and engine assist', async () => {
 
     // admins: ratings and appointing mods, but not admins
     await owner.call('POST', '/api/admin/users/carl/role', { role: 'admin' });
-    r = await carl.call('POST', '/api/admin/users/bob/rating', { category: 'blitz', rating: 1650 });
+    r = await carl.call('POST', '/api/admin/users/bob/rating', { category: 'season', rating: 1650 });
     assert.equal(r.status, 200);
     assert.equal((await blitz(bob)).rating, 1650);
-    r = await carl.call('POST', '/api/admin/users/bob/rating', { category: 'blitz', rating: 99999 });
+    r = await carl.call('POST', '/api/admin/users/bob/rating', { category: 'season', rating: 99999 });
     assert.equal(r.status, 400);
     r = await carl.call('POST', '/api/admin/users/bob/rating', { category: 'chess960', rating: 1500 });
     assert.equal(r.status, 400);
     r = await carl.call('POST', '/api/admin/users/mia/role', { role: 'admin' });
     assert.equal(r.status, 403);
-    r = await carl.call('POST', '/api/admin/users/olive/rating', { category: 'blitz', rating: 900 });
+    r = await carl.call('POST', '/api/admin/users/olive/rating', { category: 'season', rating: 900 });
     assert.equal(r.status, 403, 'admins cannot edit the owner');
     r = await carl.call('POST', '/api/admin/users/mia/role', { role: 'user' });
     assert.equal(r.status, 200);
@@ -265,10 +265,10 @@ test('advanced account controls and bot game clean-up', async () => {
     assert.equal((await pat.call('GET', '/api/me')).body.user, null);
 
     // rating reset
-    await admin.call('POST', '/api/admin/users/quinn/rating', { category: 'blitz', rating: 1900 });
+    await admin.call('POST', '/api/admin/users/quinn/rating', { category: 'season', rating: 1900 });
     r = await admin.call('POST', '/api/admin/users/quinn/reset-ratings');
     assert.equal(r.status, 200);
-    assert.equal((await quinn.call('GET', '/api/me')).body.user.ratings.blitz.rating, 1200);
+    assert.equal((await quinn.call('GET', '/api/me')).body.user.ratings.season.rating, 1200);
 
     // delete: owner only, with typed confirmation
     r = await admin.call('POST', '/api/owner/users/quinn/delete', { confirm: 'quinn' });
@@ -284,12 +284,12 @@ test('advanced account controls and bot game clean-up', async () => {
 
     // bot games are swept after 12 hours; the rating they earned stays
     await admin.call('POST', '/api/bot-games', { botId: 'felix', color: 'w', moves: ['e2e4', 'e7e5', 'f1c4', 'b8c6', 'd1h5', 'g8f6', 'h5f7'], result: '1-0', reason: 'checkmate', rated: true });
-    const before = (await admin.call('GET', '/api/me')).body.user.ratings.computer;
+    const before = (await admin.call('GET', '/api/me')).body.user.ratings.season;
     app.db.prepare('UPDATE games SET created_at = created_at - 13 * 3600000 WHERE bot_id IS NOT NULL').run();
     app.sweep();
     r = await admin.call('GET', '/api/users/adam/games?type=computer');
     assert.equal(r.body.games.length, 0);
-    assert.deepEqual((await admin.call('GET', '/api/me')).body.user.ratings.computer, before);
+    assert.deepEqual((await admin.call('GET', '/api/me')).body.user.ratings.season, before);
   } finally {
     await app.stop();
   }

@@ -147,6 +147,23 @@ export function formatClock(ms) {
 
 export const CATEGORY_NAMES = { bullet: 'Bullet', blitz: 'Blitz', rapid: 'Rapid', computer: 'Computer' };
 
+// The two ratings: all-time and the current season. 'any' is a seek or
+// challenge that takes whichever the opponent wants.
+export const POOL_NAMES = { alltime: 'All-time', season: 'Seasonal', any: 'Either' };
+export const POOL_HELP = {
+  alltime: 'Your rating over every game you have played.',
+  season: 'Starts fresh each season, halfway back to 1200.',
+  any: 'Plays for whichever rating your opponent picked.',
+};
+
+// "Seasonal (Winter 2027)", with "Dynamic" in front when the server chose
+// between two players who asked for different ratings.
+export function poolLabel(g, { short = false } = {}) {
+  if (!g || !g.pool) return '';
+  const name = POOL_NAMES[g.pool] + (g.season && !short ? ` (${g.season})` : '');
+  return g.dynamic ? `Dynamic: ${name}` : name;
+}
+
 // Small line icons, drawn by hand on a 20px grid.
 const ICONS = {
   bullet: '<path d="M3 13.5l7.5-7.5 3.5 3.5L6.5 17z"/><path d="M10.5 6l2.2-2.2a2.5 2.5 0 0 1 3.5 3.5L14 9.5"/>',
@@ -173,6 +190,9 @@ const ICONS = {
   eye: '<path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z"/><circle cx="10" cy="10" r="2.2"/>',
   chart: '<path d="M3 16.5h14M5 13l3.5-4 3 2.5L16 5"/>',
   gear: '<circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M4.7 15.3l1.6-1.6M13.7 6.3l1.6-1.6"/>',
+  alltime: '<path d="M2.5 16.5l4.5-8 3 4.5 2.5-3.5 5 7z"/><path d="M12.5 6.5V3l2.5 1.2-2.5 1.1"/>',
+  season: '<path d="M4 16c0-7 4.5-11.5 12-12-0.5 7.5-5 12-12 12z"/><path d="M4 16l6.5-6.5"/>',
+  dynamic: '<path d="M3 7h11l-3-3M17 13H6l3 3"/>',
   trophy: '<path d="M6.5 3h7v4.5a3.5 3.5 0 0 1-7 0zM6.5 5H3.5c0 2.5 1.5 4 3.3 4.2M13.5 5h3c0 2.5-1.5 4-3.3 4.2M10 11v3.5M7 17h6M8 14.5h4V17H8z"/>',
   menu: '<path d="M3 5.5h14M3 10h14M3 14.5h14"/>',
   plus: '<path d="M10 4v12M4 10h12"/>',

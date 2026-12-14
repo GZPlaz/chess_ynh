@@ -15,6 +15,7 @@
 
 import { HttpError, randomId, categoryFor } from './util.js';
 import { getRating } from './ratings.js';
+import { ratingKey } from './seasons.js';
 
 const PAIR_EVERY_MS = 2000;
 const READY_TTL_MS = 45000; // the arena page reports in every 15 seconds
@@ -57,6 +58,7 @@ export class Tournaments {
       incrementMs: t.increment_ms,
       category: categoryFor(t.initial_ms, t.increment_ms),
       rated: !!t.rated,
+      pool: t.pool === 'alltime' ? 'alltime' : 'season',
       startsAt: t.starts_at,
       endsAt: t.ends_at,
       status: t.status,
@@ -88,8 +90,8 @@ export class Tournaments {
   }
 
   standings(tid) {
-    const t = this.db.prepare('SELECT format, initial_ms, increment_ms FROM tournaments WHERE id = ?').get(tid);
-    const cat = categoryFor(t.initial_ms, t.increment_ms);
+    const t = this.db.prepare('SELECT format, pool FROM tournaments WHERE id = ?').get(tid);
+    const cat = ratingKey(this.db, t.pool);
     const swiss = t.format === 'swiss';
     const bh = swiss ? this.buchholz(tid) : null;
     const rows = this.db.prepare(`
@@ -199,9 +201,9 @@ export class Tournaments {
     if (open >= MAX_OPEN) throw new HttpError(409, 'There are already plenty of tournaments planned. Finish or cancel some first.');
     const id = randomId(8);
     const description = cleanBody(body.description, 600);
-    this.db.prepare(`INSERT INTO tournaments (id, name, description, format, rounds, initial_ms, increment_ms, rated, starts_at, ends_at, status, created_by, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'upcoming', ?, ?)`)
-      .run(id, name, description, format, rounds, initialMs, incMs, body.rated === false ? 0 : 1, starts, starts + lengthMs, actor.id, now);
+    this.db.prepare(`INSERT INTO tournaments (id, name, description, format, rounds, initial_ms, increment_ms, rated, pool, starts_at, ends_at, status, created_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'upcoming', ?, ?)`)
+      .run(id, name, description, format, rounds, initialMs, incMs, body.rated === false ? 0 : 1, body.pool === 'alltime' ? 'alltime' : 'season', starts, starts + lengthMs, actor.id, now);
     this.mod.log(actor, 'tournament-create', null, { id, name, format });
     if (body.announce && this.announce) {
       this.announce(actor, { to: 'everyone', title: `New tournament: ${name}`, body: description, link: `/tournament/${id}` });
@@ -351,7 +353,7 @@ export class Tournaments {
   }
 
   startRound(t, n) {
-    const cat = categoryFor(t.initial_ms, t.increment_ms);
+    const cat = ratingKey(this.db, t.pool);
     const players = this.db.prepare(`SELECT p.user_id AS uid, p.score FROM tournament_players p JOIN users u ON u.id = p.user_id
       WHERE p.tournament_id = ? AND p.withdrawn = 0 AND u.banned_at IS NULL`).all(t.id)
       .map((p) => ({ ...p, rating: getRating(this.db, p.uid, cat).rating }));
@@ -438,7 +440,7 @@ export class Tournaments {
       const p = this.db.prepare(`SELECT p.score, p.withdrawn, u.banned_at FROM tournament_players p JOIN users u ON u.id = p.user_id
         WHERE p.tournament_id = ? AND p.user_id = ?`).get(t.id, uid);
       if (!p || p.withdrawn || p.banned_at) { ready.delete(uid); continue; }
-      waiting.push({ uid, score: p.score, rating: getRating(this.db, uid, categoryFor(t.initial_ms, t.increment_ms)).rating });
+      waiting.push({ uid, score: p.score, rating: getRating(this.db, uid, ratingKey(this.db, t.pool)).rating });
     }
     if (waiting.length < 2) return;
     waiting.sort((a, b) => b.score - a.score || b.rating - a.rating);
@@ -471,7 +473,7 @@ export class Tournaments {
     this.lobby.cancelSeek(whiteId, false);
     this.lobby.cancelSeek(blackId, false);
     const g = this.games.create({
-      whiteId, blackId, initialMs: t.initial_ms, incrementMs: t.increment_ms, rated: !!t.rated, tournamentId: t.id,
+      whiteId, blackId, initialMs: t.initial_ms, incrementMs: t.increment_ms, rated: !!t.rated, tournamentId: t.id, pool: t.pool,
     });
     this.lobby.broadcastSeeks();
     this.notifyUser(whiteId, 'paired', { gameId: g.id, tournamentId: t.id });

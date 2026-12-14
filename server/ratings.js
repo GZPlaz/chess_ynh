@@ -1,4 +1,5 @@
-import { CATEGORIES, START_RATING } from './util.js';
+import { START_RATING } from './util.js';
+import { currentSeason, seasonKey } from './seasons.js';
 
 export function expectedScore(ra, rb) {
   return 1 / (1 + 10 ** ((rb - ra) / 400));
@@ -15,19 +16,31 @@ export function eloChange(ra, gamesA, rb, score) {
   return Math.round(kFactor(ra, gamesA) * (score - expectedScore(ra, rb)));
 }
 
-export function getRating(db, userId, category) {
-  const row = db.prepare('SELECT rating, games, peak FROM ratings WHERE user_id = ? AND category = ?').get(userId, category);
-  return row ? { rating: row.rating, games: row.games, peak: row.peak } : { rating: START_RATING, games: 0, peak: START_RATING };
+// Ratings are kept under a key: 'alltime', or 'season:<id>' for a season.
+// A season's rating starts as a soft reset of the all-time one, halfway back
+// towards the starting rating, so strong players still start high.
+export function getRating(db, userId, key) {
+  const row = db.prepare('SELECT rating, games, peak FROM ratings WHERE user_id = ? AND category = ?').get(userId, key);
+  if (row) return { rating: row.rating, games: row.games, peak: row.peak };
+  let start = START_RATING;
+  if (key.startsWith('season:')) start = Math.round(START_RATING + (getRating(db, userId, 'alltime').rating - START_RATING) / 2);
+  return { rating: start, games: 0, peak: start };
 }
 
-export function getRatings(db, userId) {
-  const out = {};
-  for (const c of CATEGORIES) out[c] = getRating(db, userId, c);
-  return out;
+// { alltime, season } for the current season.
+export function getRatings(db, userId, now = Date.now()) {
+  return {
+    alltime: getRating(db, userId, 'alltime'),
+    season: getRating(db, userId, seasonKey(currentSeason(db, now).id)),
+  };
 }
 
 export function setRating(db, userId, category, rating, gameId, at) {
   const cur = getRating(db, userId, category);
+  // A player's first game of a season: record where the season started them.
+  if (category.startsWith('season:') && !db.prepare('SELECT 1 FROM ratings WHERE user_id = ? AND category = ?').get(userId, category)) {
+    db.prepare('INSERT INTO rating_history (user_id, category, rating, game_id, at) VALUES (?, ?, ?, NULL, ?)').run(userId, category, cur.rating, at - 1);
+  }
   db.prepare(`
     INSERT INTO ratings (user_id, category, rating, games, peak) VALUES (?, ?, ?, 1, ?)
     ON CONFLICT(user_id, category) DO UPDATE SET rating = excluded.rating, games = games + 1, peak = MAX(peak, excluded.rating)

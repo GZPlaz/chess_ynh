@@ -1,4 +1,4 @@
-import { html, el, avatar, nameTag, formatClock, icon, modal, CATEGORY_NAMES } from './dom.js';
+import { html, el, avatar, nameTag, formatClock, icon, modal, poolLabel } from './dom.js';
 import { pieceUrl } from './pieces.js';
 import { sound } from './sound.js';
 
@@ -167,7 +167,8 @@ export function describeResult(result, reason, you) {
   return { title, why: why.charAt(0).toUpperCase() + why.slice(1), outcome };
 }
 
-export function showResult({ result, reason, you, white, black, category, ratingAfter, buttons = [], review = null }) {
+// pool: { pool, season, dynamic } of a rated game, to name the rating that changed.
+export function showResult({ result, reason, you, white, black, pool = null, ratingAfter, buttons = [], review = null }) {
   const d = describeResult(result, reason, you);
   const winner = result === '1-0' ? 'w' : result === '0-1' ? 'b' : null;
   const face = (p, c) => html`<div class="face${winner === c ? ' won' : ''}">
@@ -177,7 +178,7 @@ export function showResult({ result, reason, you, white, black, category, rating
     <h2>${d.title}</h2>
     <div class="why">${d.why}</div>
     <div class="faces">${face(white, 'w')}<span class="vs">vs</span>${face(black, 'b')}</div>
-    ${myDiff != null ? html`<p class="rating-change">${CATEGORY_NAMES[category] || ''} rating
+    ${myDiff != null ? html`<p class="rating-change">${poolLabel(pool)} rating
       <b class="num">${ratingAfter ?? ''}</b>
       <span class="pdiff ${myDiff >= 0 ? 'up' : 'down'}">(${myDiff >= 0 ? '+' : ''}${myDiff})</span></p>` : ''}
     ${review ? html`<div class="result-review"></div>` : ''}

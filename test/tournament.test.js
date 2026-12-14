@@ -185,7 +185,7 @@ test('cosmetics unlock with games played; owner has everything; staff get tags',
     assert.ok(r.body.slots.every((s) => s.items.every((i) => i.unlocked)));
     r = await owner.call('POST', '/api/me/cosmetics', { nameColor: 'holo', frame: 'holo', flair: 'crown', banner: 'aurora', avatar: 'holo' });
     assert.equal(r.status, 200);
-    r = await owner.call('GET', '/api/leaderboard?category=computer');
+    r = await owner.call('GET', '/api/leaderboard?pool=season');
     r = await p.call('GET', '/api/users/boss');
     assert.equal(r.body.look.role, 'owner');
     assert.equal(r.body.look.nameColor, 'holo');
@@ -285,7 +285,7 @@ test('the owner grants cosmetics; rating tags follow established ratings', async
 
     // rating tags need an established rating
     const uid = app.db.prepare("SELECT id FROM users WHERE username = 'pia'").get().id;
-    app.db.prepare("INSERT INTO ratings (user_id, category, rating, games, peak) VALUES (?, 'blitz', 2050, 5, 2050)").run(uid);
+    app.db.prepare("INSERT INTO ratings (user_id, category, rating, games, peak) VALUES (?, 'alltime', 2050, 5, 2050)").run(uid);
     r = await p.call('GET', '/api/users/pia');
     assert.equal(r.body.look.rank, undefined, 'five games is not enough');
     app.db.prepare("UPDATE ratings SET games = 12 WHERE user_id = ?").run(uid);

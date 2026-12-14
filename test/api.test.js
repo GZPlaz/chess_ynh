@@ -59,7 +59,7 @@ test('accounts, pairing, a rated game and Elo', async () => {
     const a = client(app.base), b = client(app.base);
     let r = await a.call('POST', '/api/auth/register', { username: 'alice', password: 'correct horse' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.equal(r.body.user.ratings.blitz.rating, 1200);
+    assert.equal(r.body.user.ratings.season.rating, 1200);
     r = await b.call('POST', '/api/auth/register', { username: 'ALICE', password: 'whatever123' });
     assert.equal(r.status, 409);
     r = await b.call('POST', '/api/auth/register', { username: 'bob', password: 'short' });
@@ -111,11 +111,11 @@ test('accounts, pairing, a rated game and Elo', async () => {
 
     const whiteName = white === a ? 'alice' : 'bob';
     r = await a.call('GET', `/api/users/${whiteName}`);
-    assert.equal(r.body.ratings.blitz.rating, 1180);
+    assert.equal(r.body.ratings.season.rating, 1180);
     assert.equal(r.body.stats.losses, 1);
-    assert.equal(r.body.history.blitz.length, 1);
+    assert.equal(r.body.history.season.length, 2, 'where the season started them, then the game');
 
-    r = await a.call('GET', '/api/leaderboard?category=blitz');
+    r = await a.call('GET', '/api/leaderboard?pool=season');
     assert.equal(r.body.players.length, 2);
     assert.equal(r.body.players[0].rating, 1220);
 
@@ -228,7 +228,7 @@ test('static files and path traversal', async () => {
   }
 });
 
-test('bot games can be rated in the separate computer rating', async () => {
+test('bot games can be rated, in the pool the player picks', async () => {
   const app = await start();
   try {
     const a = client(app.base);
@@ -238,8 +238,8 @@ test('bot games can be rated in the separate computer rating', async () => {
     assert.equal(r.body.rated, true);
     assert.ok(r.body.ratingDiff > 0 && r.body.ratingDiff < 10, `beating an 850 bot from 1200 is worth little: ${r.body.ratingDiff}`);
     r = await a.call('GET', '/api/me');
-    assert.equal(r.body.user.ratings.computer.games, 1);
-    assert.equal(r.body.user.ratings.blitz.games, 0, 'ratings against people are untouched');
+    assert.equal(r.body.user.ratings.season.games, 1);
+    assert.equal(r.body.user.ratings.alltime.games, 0, 'the other rating is untouched');
     // a second rated game inside a minute is recorded as casual
     r = await a.call('POST', '/api/bot-games', { botId: 'felix', color: 'w', moves: scholar, result: '1-0', reason: 'checkmate', rated: true });
     assert.equal(r.body.rated, false);
@@ -250,7 +250,7 @@ test('bot games can be rated in the separate computer rating', async () => {
     r = await a.call('POST', '/api/bot-games', { botId: 'archivist', color: 'w', moves: scholar.slice(0, 6), result: '0-1', reason: 'resignation', rated: true });
     assert.equal(r.body.rated, true);
     assert.ok(r.body.ratingDiff <= 0 && r.body.ratingDiff > -10, 'losing to the strongest bot costs little');
-    r = await a.call('GET', '/api/leaderboard?category=computer');
+    r = await a.call('GET', '/api/leaderboard?pool=season');
     assert.equal(r.body.players[0].username, 'fern');
   } finally {
     await app.stop();

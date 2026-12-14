@@ -172,6 +172,14 @@ export function openDb(file) {
       result TEXT
     );
     CREATE INDEX IF NOT EXISTS tournament_pairings_t ON tournament_pairings(tournament_id, round);
+    CREATE TABLE IF NOT EXISTS seasons (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      starts_at INTEGER NOT NULL,
+      ends_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS cosmetic_grants (
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       slot TEXT NOT NULL,
@@ -211,6 +219,24 @@ function migrate(db) {
   const gcols = new Set(db.prepare('PRAGMA table_info(games)').all().map((c) => c.name));
   if (!gcols.has('tournament_id')) db.exec('ALTER TABLE games ADD COLUMN tournament_id TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS games_tournament ON games(tournament_id)');
+  if (!tcols.has('pool')) db.exec("ALTER TABLE tournaments ADD COLUMN pool TEXT NOT NULL DEFAULT 'season'");
+  if (!gcols.has('rating_key')) {
+    // Ratings used to be split by speed (bullet, blitz, rapid, computer).
+    // Now there are two: all-time and seasonal. Each player's all-time
+    // rating starts from the best rating they had earned, with all their
+    // rated games counted, and old rated games count as all-time games.
+    db.exec(`ALTER TABLE games ADD COLUMN rating_key TEXT;
+      ALTER TABLE games ADD COLUMN pool TEXT;
+      ALTER TABLE games ADD COLUMN dynamic INTEGER NOT NULL DEFAULT 0;
+      UPDATE games SET rating_key = 'alltime', pool = 'alltime' WHERE rated = 1;`);
+    const now = Date.now();
+    const rows = db.prepare(`SELECT user_id, MAX(rating) AS rating, SUM(games) AS games, MAX(peak) AS peak FROM ratings
+      WHERE category IN ('bullet', 'blitz', 'rapid', 'computer') AND games > 0 GROUP BY user_id`).all();
+    const ins = db.prepare(`INSERT INTO ratings (user_id, category, rating, games, peak) VALUES (?, 'alltime', ?, ?, ?)
+      ON CONFLICT(user_id, category) DO NOTHING`);
+    const hist = db.prepare("INSERT INTO rating_history (user_id, category, rating, game_id, at) VALUES (?, 'alltime', ?, NULL, ?)");
+    for (const r of rows) { ins.run(r.user_id, r.rating, r.games, Math.max(r.peak, r.rating)); hist.run(r.user_id, r.rating, now); }
+  }
   if (!cols.has('placed')) {
     add('placed', 'INTEGER NOT NULL DEFAULT 0');
     // Players who already have rated games keep the rating they earned.

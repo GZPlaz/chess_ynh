@@ -3,13 +3,13 @@
 // hides controls the signed-in account is not allowed to use.
 
 import { get, post, del } from '../api.js';
-import { html, raw, el, icon, avatar, timeAgo, toast, modal, copyText, CATEGORY_NAMES } from '../dom.js';
+import { html, raw, el, icon, avatar, timeAgo, toast, modal, copyText, CATEGORY_NAMES, POOL_NAMES } from '../dom.js';
 import { store, navigate, isStaff, refreshMe } from '../app.js';
 import { gameRow } from './profile.js';
 import { COSMETICS, SLOTS } from '/shared/cosmetics.js';
 
 const ROLE_NAMES = { user: 'Player', mod: 'Moderator', admin: 'Admin', owner: 'Owner' };
-const RATED = ['bullet', 'blitz', 'rapid', 'computer'];
+const RATED = ['alltime', 'season'];
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export default async function modView(root, { query }) {
@@ -199,7 +199,7 @@ export default async function modView(root, { query }) {
         </div>
         ${u.banned ? html`<div class="notice notice-bad" style="margin-top:12px">Banned ${timeAgo(u.bannedAt)}: ${u.banReason}</div>` : ''}
         <div class="ratings" style="margin-top:14px">${RATED.map((c) => html`<div class="rcard">
-          <div class="label">${icon(c, 14)} ${CATEGORY_NAMES[c]}</div>
+          <div class="label">${icon(c, 14)} ${POOL_NAMES[c]}</div>
           <div class="rnum num">${u.ratings[c].rating}</div>
           <div class="rmeta num">${u.ratings[c].games} games · best ${u.ratings[c].peak}</div></div>`)}
         </div>
@@ -218,8 +218,8 @@ export default async function modView(root, { query }) {
       ${u.can.rating ? html`<div class="card">
         <h3>Ratings</h3>
         <form class="row row-wrap" data-form="rating">
-          <select class="input" name="category" style="width:auto">${RATED.map((c) => html`<option value="${c}">${CATEGORY_NAMES[c]}</option>`)}</select>
-          <input class="input num" name="rating" type="number" min="100" max="3500" step="1" style="width:110px" value="${u.ratings.bullet.rating}">
+          <select class="input" name="category" style="width:auto">${RATED.map((c) => html`<option value="${c}">${POOL_NAMES[c]}${c === 'season' ? ' (this season)' : ''}</option>`)}</select>
+          <input class="input num" name="rating" type="number" min="100" max="3500" step="1" style="width:110px" value="${u.ratings.alltime.rating}">
           <button class="btn">Set rating</button>
         </form>
         <p class="small faint" style="margin:8px 0 0">Sets the rating outright. The change is logged and shows up on their rating chart.</p>
@@ -317,7 +317,7 @@ export default async function modView(root, { query }) {
       rf.onsubmit = (e) => {
         e.preventDefault();
         const category = rf.category.value, rating = parseInt(rf.rating.value, 10);
-        act(() => post(`/api/admin/users/${enc}/rating`, { category, rating }), `${CATEGORY_NAMES[category]} rating set to ${rating}.`)
+        act(() => post(`/api/admin/users/${enc}/rating`, { category, rating }), `${POOL_NAMES[category]} rating set to ${rating}.`)
           .then(() => { if (isMe) refreshMe().catch(() => {}); });
       };
     }
@@ -418,12 +418,13 @@ export default async function modView(root, { query }) {
 
   async function showSite() {
     body.innerHTML = '<div class="empty-state small">Loading…</div>';
-    let sent, siteInfo, live;
+    let sent, siteInfo, live, seasonInfo;
     try {
-      [{ notifications: sent }, siteInfo, live] = await Promise.all([
+      [{ notifications: sent }, siteInfo, live, seasonInfo] = await Promise.all([
         get('/api/admin/notifications'),
         get('/api/site'),
         isOwner ? get('/api/owner/games') : Promise.resolve(null),
+        get('/api/seasons'),
       ]);
     } catch (e) { toast(e.message, 'error'); return; }
     if (tab !== 'site') return;
@@ -452,6 +453,8 @@ export default async function modView(root, { query }) {
         </div>
         <p class="small faint" style="margin:8px 0 0">A closed game ends with no result and nobody's rating changes. Games against the computer run in the browser and are not affected.</p>
       </div>` : ''}
+
+      ${isOwner ? seasonCard(seasonInfo) : ''}
 
       <div class="card">
         <h3>${icon('bell', 17)} Send a notification</h3>
@@ -494,6 +497,7 @@ export default async function modView(root, { query }) {
     </div>`);
 
     const refresh = () => showSite();
+    wireSeason(body, refresh);
     const nf = body.querySelector('[data-form="notify"]');
     nf.querySelectorAll('[name="to"]').forEach((r) => { r.onchange = () => { nf.username.hidden = nf.to.value !== 'one'; nf.username.required = nf.to.value === 'one'; }; });
     nf.onsubmit = async (e) => {
@@ -603,13 +607,55 @@ export default async function modView(root, { query }) {
     };
   }
 
+  // Owner: the current season's name and end, or end it now.
+  function seasonCard({ current, seasons }) {
+    const local = (t) => { const d = new Date(t - new Date(t).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
+    const days = Math.max(0, Math.ceil((current.endsAt - Date.now()) / 86400000));
+    return html`<div class="card season-card">
+      <h3>${icon('season', 17)} Season</h3>
+      <div class="ctl-row">
+        <div class="grow"><b>${current.name}</b>
+          <div class="small faint">Started ${new Date(current.startsAt).toLocaleDateString()} · ends ${new Date(current.endsAt).toLocaleString()} (${plural(days, 'day')} left)</div></div>
+        <button class="btn btn-danger" data-act="season-end">End season now…</button>
+      </div>
+      <form data-form="season-name" class="row row-wrap" style="margin-top:12px;align-items:flex-end">
+        <label class="field grow" style="margin:0"><span>Name</span><input class="input" name="name" maxlength="40" value="${current.name}" required></label>
+        <button class="btn">Rename</button>
+      </form>
+      <form data-form="season-end" class="row row-wrap" style="margin-top:10px;align-items:flex-end">
+        <label class="field grow" style="margin:0"><span>Ends</span><input class="input" type="datetime-local" name="endsAt" value="${local(current.endsAt)}" required></label>
+        <button class="btn">Move end</button>
+      </form>
+      <p class="small faint" style="margin:10px 0 0">Seasons follow the calendar quarters on their own. When one ends, the next starts at once and everyone's seasonal rating starts again halfway between their all-time rating and 1200.
+        ${seasons.length > 1 ? html`Past seasons stay on the <a href="/leaderboard?p=season&s=${seasons[1].id}">leaderboard</a>.` : ''}</p>
+    </div>`;
+  }
+
+  function wireSeason(box, refresh) {
+    const send = async (body, msg) => {
+      try { await post('/api/owner/season', body); toast(msg, 'good'); refreshMe().catch(() => {}); refresh(); } catch (err) { toast(err.message, 'error'); }
+    };
+    const nameForm = box.querySelector('[data-form="season-name"]');
+    if (!nameForm) return;
+    nameForm.onsubmit = (e) => { e.preventDefault(); send({ action: 'rename', name: nameForm.name.value }, 'Season renamed.'); };
+    const endForm = box.querySelector('[data-form="season-end"]');
+    endForm.onsubmit = (e) => { e.preventDefault(); send({ action: 'end-date', endsAt: new Date(endForm.endsAt.value).getTime() }, 'End date moved.'); };
+    box.querySelector('[data-act="season-end"]').onclick = async () => {
+      if (!(await confirmDialog('End the season now?', 'The final seasonal standings are kept, and a new season starts straight away with soft-reset ratings for everyone. This cannot be undone.', 'End season'))) return;
+      send({ action: 'end-now', confirm: true }, 'A new season has begun.');
+    };
+  }
+
   function describeAction(a) {
     const d = a.details || {};
     switch (a.action) {
       case 'ban': return html`<span class="act act-bad">banned</span> <span class="small muted">“${d.reason}”, ${plural(d.gamesCancelled, 'rated game')} cancelled, ${plural(d.refunds, 'rating refund')}</span>`;
       case 'unban': return html`<span class="act">unbanned</span>`;
       case 'dismiss report': return html`<span class="act">dismissed a report about</span>${d.note ? html` <span class="small muted">“${d.note}”</span>` : ''}`;
-      case 'set rating': return html`<span class="act">set ${CATEGORY_NAMES[d.category] || d.category} rating</span> <span class="small muted num">${d.from} → ${d.to} for</span>`;
+      case 'season-rename': return html`<span class="act">renamed the season</span> <span class="small muted">“${d.from}” → “${d.to}”</span>`;
+      case 'season-end-date': return html`<span class="act">moved the end of</span> <span class="small muted">${d.name} to ${new Date(d.endsAt).toLocaleString()}</span>`;
+      case 'season-end': return html`<span class="act act-bad">ended the season</span> <span class="small muted">${d.name}; ${d.next} began</span>`;
+      case 'set rating': return html`<span class="act">set ${POOL_NAMES[d.category] || CATEGORY_NAMES[d.category] || d.category} rating</span> <span class="small muted num">${d.from} → ${d.to} for</span>`;
       case 'set role': return html`<span class="act">changed role</span> <span class="small muted">${ROLE_NAMES[d.from]} → ${ROLE_NAMES[d.to]} for</span>`;
       case 'mute': return html`<span class="act">muted</span>`;
       case 'unmute': return html`<span class="act">unmuted</span>`;

@@ -29,10 +29,13 @@ export function loadBotGame() {
 }
 export function saveBotGame(g) { localStorage.setItem(KEY, JSON.stringify(g)); }
 
+// Which rating rated bot games count for, picked on the computer page.
+export const botPool = () => (localStorage.getItem('rk.botPool') === 'alltime' ? 'alltime' : 'season');
+
 export function newBotGame(botId, color, initialMs = 0, incrementMs = 0) {
   const c = color === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : color;
   const g = {
-    botId, color: c, moves: [], initialMs, incrementMs,
+    botId, color: c, moves: [], initialMs, incrementMs, pool: botPool(),
     clock: initialMs ? { w: initialMs, b: initialMs } : null,
     turnStartedAt: null, over: null, saved: false, startedAt: Date.now(), hints: 0, takebacks: 0,
   };
@@ -61,7 +64,8 @@ export default async function botGameView(root) {
   let premove = null;
   const you = g.color, botColor = you === 'w' ? 'b' : 'w';
   const me = store.me;
-  const youInfo = { username: me ? me.username : 'You', rating: me ? me.ratings.computer.rating : null, bot: !me };
+  const pool = g.pool === 'alltime' ? 'alltime' : 'season';
+  const youInfo = { username: me ? me.username : 'You', rating: me ? me.ratings[pool].rating : null, bot: !me };
   // Rated (in the Computer rating) when logged in and played without help.
   const isRated = () => !!me && !g.hints && !g.takebacks;
   const botInfo = { username: bot.name, rating: bot.rating, bot: true, botColor: bot.color };
@@ -203,7 +207,7 @@ export default async function botGameView(root) {
 
   function renderRated() {
     const label = shell.panel.querySelector('.rated-label');
-    if (label) label.textContent = !me ? 'log in to play rated' : isRated() ? 'rated' : 'casual (hint or undo used)';
+    if (label) label.textContent = !me ? 'log in to play rated' : isRated() ? `rated, ${pool === 'season' ? 'seasonal' : 'all-time'}` : 'casual (hint or undo used)';
   }
 
   function renderAll(animate = true) {
@@ -310,7 +314,7 @@ export default async function botGameView(root) {
       try {
         const r = await post('/api/bot-games', {
           botId: bot.id, color: you, moves: g.moves, result, reason, initialMs: g.initialMs, incrementMs: g.incrementMs,
-          rated: isRated(), hints: g.hints, takebacks: g.takebacks,
+          rated: isRated(), hints: g.hints, takebacks: g.takebacks, pool,
         });
         if (r.rated) {
           youInfo.ratingDiff = r.ratingDiff;
@@ -333,7 +337,7 @@ export default async function botGameView(root) {
         white: you === 'w' ? youInfo : botInfo,
         black: you === 'b' ? youInfo : botInfo,
         ratingAfter,
-        category: 'computer',
+        pool: { pool, season: pool === 'season' ? me?.season?.name : null },
         buttons: [
           { label: 'Play again', primary: true, onClick: playAgain },
           { label: 'Full review', onClick: () => analyze(gameId) },

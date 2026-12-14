@@ -521,7 +521,7 @@ textarea.input { resize: vertical; min-height: 90px; font-family: var(--mono); f
 .bot-setup { position: sticky; top: calc(var(--nav-h) + 16px); }
 
 /* rating cards */
-.ratings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.ratings { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 .rcard { background: var(--bg-3); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; }
 .rcard .rnum { font: 600 1.6rem/1.1 var(--serif); }
 .rcard .rmeta { font-size: .8rem; color: var(--text-3); }
@@ -641,7 +641,7 @@ textarea.input { resize: vertical; min-height: 90px; font-family: var(--mono); f
 .report-bar .seg { flex: none; }
 @media (max-width: 600px) {
   .mod .table td:nth-child(3), .mod .table td:nth-child(4) { display: none; }
-  .mod .ratings { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .mod .ratings { grid-template-columns: repeat(2, 1fr); gap: 8px; }
   .mod .ratings .rcard { padding: 10px; }
   .mod .ratings .rmeta { font-size: .72rem; }
 }
@@ -1002,3 +1002,22 @@ a.name-tag:hover .uname { text-decoration: underline; text-decoration-color: cur
 .t-res { font-weight: 700; }
 .seg-sm button { padding: 3px 8px; font-size: .78rem; }
 .t-pairings .seg { flex-wrap: wrap; }
+
+/* ---------------------------------------------------------- seasons and pools */
+.pool-pick { margin: 0 0 14px; padding: 10px 12px; background: var(--bg-3); border: 1px solid var(--line); border-radius: 6px; }
+.pool-pick .pool-note { margin: 6px 0 0; }
+.pool-pick .seg button { display: inline-flex; align-items: center; gap: 5px; }
+.pool-chip { display: inline-flex; align-items: center; gap: 2px; font-size: .68rem; font-weight: 600; letter-spacing: .02em;
+  padding: 0 5px; border-radius: 3px; line-height: 1.5; vertical-align: 1px; white-space: nowrap; }
+.pool-chip.pool-season, .pool-line.pool-season .icon { color: #8fd18a; }
+.pool-chip.pool-season { background: rgba(110, 190, 105, .14); }
+.pool-chip.pool-alltime, .pool-line.pool-alltime .icon { color: #e0b65a; }
+.pool-chip.pool-alltime { background: rgba(224, 182, 90, .14); }
+.pool-chip.pool-any { background: var(--bg-4); color: var(--text-2); }
+.pool-line { margin-top: 2px; color: var(--text-2); }
+.pool-line .icon { vertical-align: -2px; }
+.past-seasons .rowlink { padding: 6px 0; color: inherit; border-top: 1px solid var(--line); }
+.past-seasons .rowlink:first-of-type { border-top: 0; }
+.past-seasons .rowlink:hover { color: var(--accent); }
+.season-card .ctl-row { align-items: center; }
+.season-pick { min-width: 170px; }

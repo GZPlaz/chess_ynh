@@ -93,13 +93,13 @@ test('the first rated game places a new player by how well they played', async (
 
     const m = await waitFor(async () => { const x = (await morphy.call('GET', '/api/me')).body.user; return x.placed && x; });
     const d = await waitFor(async () => { const x = (await duke.call('GET', '/api/me')).body.user; return x.placed && x; });
-    assert.ok(m.ratings.computer.rating > d.ratings.computer.rating + 300, `${m.ratings.computer.rating} vs ${d.ratings.computer.rating}`);
-    assert.ok(m.ratings.computer.rating >= 1500, `Morphy plays well: ${m.ratings.computer.rating}`);
-    assert.equal(m.ratings.blitz.rating, m.ratings.computer.rating, 'unplayed categories start from the placement too');
-    assert.equal(m.ratings.blitz.games, 0);
-    assert.equal(m.ratings.computer.games, 1);
+    assert.ok(m.ratings.season.rating > d.ratings.season.rating + 300, `${m.ratings.season.rating} vs ${d.ratings.season.rating}`);
+    assert.ok(m.ratings.season.rating >= 1500, `Morphy plays well: ${m.ratings.season.rating}`);
+    assert.equal(m.ratings.alltime.rating, m.ratings.season.rating, 'the all-time rating starts from the placement too');
+    assert.equal(m.ratings.alltime.games, 0);
+    assert.equal(m.ratings.season.games, 1);
     const ev = morphy.events.find((e) => e.ev === 'placed');
-    assert.equal(ev?.data.rating, m.ratings.computer.rating);
+    assert.equal(ev?.data.rating, m.ratings.season.rating);
 
     await new Promise((res) => setTimeout(res, 200));
     r = await quick.call('GET', '/api/me');
@@ -169,7 +169,7 @@ test('banners, notifications, closing games and maintenance', async () => {
     assert.equal(r.body.game.status, 'aborted');
     assert.equal(r.body.game.result, '*');
     r = await a.call('GET', '/api/me');
-    assert.equal(r.body.user.ratings.blitz.games, 0);
+    assert.equal(r.body.user.ratings.season.games, 0);
 
     // close everything and pause new games
     c = await a.call('POST', '/api/challenges', { tc: '3+2', color: 'white', rated: false });

@@ -1,7 +1,7 @@
 // Live game against a person (also used to watch and to replay finished games).
 
 import { get, post, stream } from '../api.js';
-import { html, el, icon, nameTag, toast, tcLabel, CATEGORY_NAMES } from '../dom.js';
+import { html, el, icon, nameTag, toast, tcLabel, CATEGORY_NAMES, POOL_NAMES } from '../dom.js';
 import { Chess, START_FEN } from '/shared/chess.js';
 import { Board } from '../board.js';
 import { PlayerBar, MoveList, navButtons, showResult, describeResult, gameShell, frameOf } from '../components.js';
@@ -53,6 +53,8 @@ export default async function gameView(root, { id }) {
       <div>
         <div class="title">${icon(s.category === 'computer' ? 'computer' : s.category)} ${s.rated ? 'Rated' : 'Casual'} ${catName}</div>
         ${s.tournamentId ? html`<div class="small"><a href="/tournament/${s.tournamentId}">${icon('trophy', 13)} Tournament game</a></div>` : ''}
+        ${s.rated && s.pool ? html`<div class="small pool-line pool-${s.pool}" title="${s.dynamic ? 'You and your opponent asked for different ratings, so this game counts for the one where you are closest.' : ''}">
+          ${icon(s.dynamic ? 'dynamic' : s.pool, 13)} ${s.dynamic ? html`<b>Dynamic Elo</b> · counts for ` : 'Counts for '}${POOL_NAMES[s.pool].toLowerCase()}${s.pool === 'season' && s.season ? ` (${s.season})` : ''}</div>` : ''}
         <div class="small faint">${tcLabel(s.initialMs, s.incrementMs)} · ${new Date(s.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</div>
       </div>
       <div class="row" style="gap:2px">
@@ -405,7 +407,7 @@ export default async function gameView(root, { id }) {
     setTimeout(() => showResult({
       review: rv,
       result: s.result, reason: s.reason, you,
-      white: s.white, black: s.black, category: s.category,
+      white: s.white, black: s.black, pool: s,
       ratingAfter: myRating && myRating.ratingDiff != null ? myRating.rating + myRating.ratingDiff : null,
       buttons,
     }), 350);

@@ -27,7 +27,7 @@ test('clocks: increment, flag fall and Elo', () => {
   assert.equal(gm.checkTime(g), true);
   assert.equal(g.result, '1-0');
   assert.equal(g.reason, 'timeout');
-  assert.equal(getRating(db, a.id, 'bullet').rating, 1220);
+  assert.equal(getRating(db, a.id, g.ratingKey).rating, 1220);
   gm.shutdown();
 });
 

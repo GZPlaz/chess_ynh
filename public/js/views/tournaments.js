@@ -1,7 +1,7 @@
 // Tournament list, and the form admins use to create one.
 
 import { get, post } from '../api.js';
-import { html, el, icon, tcLabel, toast, modal, CATEGORY_NAMES } from '../dom.js';
+import { html, el, icon, tcLabel, toast, modal, CATEGORY_NAMES, POOL_NAMES } from '../dom.js';
 import { store, navigate } from '../app.js';
 
 export function when(ts) {
@@ -48,7 +48,7 @@ export default async function tournaments(root) {
   const row = (t) => html`<a class="t-row card" href="/tournament/${t.id}">
     <span class="t-icon">${icon(t.category, 22)}</span>
     <span class="grow"><b>${t.name}</b>
-      <span class="small muted"><span class="fmt fmt-${t.format}">${t.format === 'swiss' ? 'Swiss' : 'Arena'}</span> ${tcLabel(t.initialMs, t.incrementMs)} ${CATEGORY_NAMES[t.category]} · ${t.rated ? 'rated' : 'casual'} · ${t.format === 'swiss' ? `${t.rounds} rounds` : `${Math.round((t.endsAt - t.startsAt) / 60000)} min`} · ${t.players} ${t.players === 1 ? 'player' : 'players'}${t.winner ? html` · 🏆 ${t.winner}` : ''}</span></span>
+      <span class="small muted"><span class="fmt fmt-${t.format}">${t.format === 'swiss' ? 'Swiss' : 'Arena'}</span> ${tcLabel(t.initialMs, t.incrementMs)} ${CATEGORY_NAMES[t.category]} · ${t.rated ? `rated, ${POOL_NAMES[t.pool].toLowerCase()}` : 'casual'} · ${t.format === 'swiss' ? `${t.rounds} rounds` : `${Math.round((t.endsAt - t.startsAt) / 60000)} min`} · ${t.players} ${t.players === 1 ? 'player' : 'players'}${t.winner ? html` · 🏆 ${t.winner}` : ''}</span></span>
     <span class="t-when small">${t.status === 'running' ? (t.format === 'swiss' ? html`<span class="live-dot"></span> round ${t.round} of ${t.rounds}` : html`<span class="live-dot"></span> ends in ${countdown(t.endsAt - Date.now())}`)
       : t.status === 'upcoming' ? html`starts ${t.startsAt - Date.now() < 3600000 ? `in ${countdown(t.startsAt - Date.now())}` : when(t.startsAt)}` : html`finished ${when(t.endsAt)}`}</span>
   </a>`;
@@ -84,7 +84,10 @@ function openCreate() {
     </div>
     <div class="row row-wrap t-grid">
       <label class="field grow"><span>Starts</span><input class="input" name="start" type="datetime-local" value="${local}" required></label>
-      <label class="check"><input type="checkbox" name="rated" checked> Rated</label>
+      <div class="row row-wrap" style="gap:14px;align-items:center">
+        <label class="check"><input type="checkbox" name="rated" checked> Rated</label>
+        <select class="input" name="pool" style="width:auto" aria-label="Which rating">${['season', 'alltime'].map((p) => html`<option value="${p}">Counts for ${POOL_NAMES[p].toLowerCase()}</option>`)}</select>
+      </div>
     </div>
     <label class="check"><input type="checkbox" name="announce" checked> Send a notification to everyone</label>
     <p class="small faint t-cat"></p>
@@ -107,7 +110,8 @@ function openCreate() {
     const min = Number(box.minutes.value), inc = Number(box.increment.value);
     const est = min * 60 + 40 * inc;
     const cat = est < 180 ? 'Bullet' : est < 480 ? 'Blitz' : 'Rapid';
-    let line = `Counts as ${cat}${box.rated.checked ? ', for players’ ' + cat + ' ratings' : ', casual (no rating change)'}.`;
+    box.pool.hidden = !box.rated.checked;
+    let line = `${cat}${box.rated.checked ? `, for players’ ${box.pool.value === 'season' ? 'seasonal' : 'all-time'} ratings` : ', casual (no rating change)'}.`;
     if (format === 'swiss') {
       const per = 2 * min + (80 * inc) / 60 + 0.25;
       line += ` ${box.rounds.value} rounds take up to about ${Math.round(per * Number(box.rounds.value))} minutes.`;
@@ -124,7 +128,7 @@ function openCreate() {
       const { tournament } = await post('/api/tournaments', {
         name: box.name.value, description: box.description.value, format, rounds: Number(box.rounds.value),
         minutes: Number(box.minutes.value), increment: Number(box.increment.value), duration: Number(box.duration.value),
-        startsAt: new Date(box.start.value).getTime(), rated: box.rated.checked, announce: box.announce.checked,
+        startsAt: new Date(box.start.value).getTime(), rated: box.rated.checked, pool: box.pool.value, announce: box.announce.checked,
       });
       m.close();
       toast('Tournament created.', 'good');

@@ -5,7 +5,7 @@
 // and appoint mods; the owner also appoints admins and grants engine assist.
 
 import { HttpError } from './util.js';
-import { CATEGORIES } from './util.js';
+import { ratingKey } from './seasons.js';
 import { transaction } from './db.js';
 import crypto from 'node:crypto';
 import { getRating, getRatings } from './ratings.js';
@@ -183,7 +183,7 @@ export class Moderation {
       this.db.prepare('UPDATE users SET banned_at = ?, ban_reason = ? WHERE id = ?').run(now, clean, target.id);
       this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(target.id);
       const rated = this.db.prepare(`
-        SELECT id, white_id, black_id, category, white_diff, black_diff FROM games
+        SELECT id, white_id, black_id, COALESCE(rating_key, category) AS category, white_diff, black_diff FROM games
         WHERE (white_id = ? OR black_id = ?) AND status = 'ended' AND rated = 1`).all(target.id, target.id);
       for (const g of rated) {
         const oppId = g.white_id === target.id ? g.black_id : g.white_id;
@@ -224,7 +224,10 @@ export class Moderation {
     this.require(actor, 'admin');
     const target = this.userByName(name);
     if (target.id !== actor.id) this.outranks(actor, target);
-    if (!CATEGORIES.includes(category)) throw new HttpError(400, 'Unknown category.');
+    // 'alltime', or 'season' for the current season.
+    if (category !== 'alltime' && category !== 'season') throw new HttpError(400, 'Unknown rating.');
+    const label = category;
+    category = ratingKey(this.db, category);
     const r = Number(rating);
     if (!Number.isInteger(r) || r < 100 || r > 3500) throw new HttpError(400, 'Ratings go from 100 to 3500.');
     const cur = getRating(this.db, target.id, category);
@@ -236,7 +239,7 @@ export class Moderation {
       this.db.prepare('INSERT INTO rating_history (user_id, category, rating, game_id, at) VALUES (?, ?, ?, NULL, ?)')
         .run(target.id, category, r, now);
       this.db.prepare('UPDATE users SET placed = 1 WHERE id = ?').run(target.id); // staff chose it
-      this.log(actor, 'set rating', target, { category, from: cur.rating, to: r });
+      this.log(actor, 'set rating', target, { category: label, from: cur.rating, to: r });
     });
   }
 

@@ -19,10 +19,10 @@ const DEFAULTS = {
   premoves: true,
   confirmResign: true,
   highlightLast: true,
-  displayRating: 'rapid', // the rating shown next to your name
+  displayRating: 'alltime', // the rating shown next to your name: 'alltime' or 'season'
 };
 
-export const RATING_CHOICES = ['bullet', 'blitz', 'rapid', 'computer'];
+export const RATING_CHOICES = ['alltime', 'season'];
 
 let current = { ...DEFAULTS };
 try { current = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { /* ignore */ }

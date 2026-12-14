@@ -1,5 +1,5 @@
 import { get } from '../api.js';
-import { html, el, icon, avatar, tcLabel, toast, CATEGORY_NAMES } from '../dom.js';
+import { html, el, icon, avatar, tcLabel, toast, CATEGORY_NAMES, POOL_NAMES } from '../dom.js';
 import { Chess } from '/shared/chess.js';
 import { BOTS } from '/shared/bots.js';
 import { Board } from '../board.js';
@@ -92,11 +92,12 @@ async function dashboard(root) {
       <div class="stack">
         <div class="card">
           <div class="card-head"><h3>Your ratings</h3></div>
-          ${['bullet', 'blitz', 'rapid', 'computer'].map((c) => html`
+          ${['alltime', 'season'].map((c) => html`
             <div class="row between" style="padding:6px 0">
-              <span class="row">${icon(c)} ${CATEGORY_NAMES[c]}</span>
-              <span><b class="num">${me.ratings[c].rating}</b><span class="faint small num"> · ${me.ratings[c].games} games</span></span>
+              <span class="row">${icon(c)} ${POOL_NAMES[c]}</span>
+              <span><b class="num">${me.ratings[c].rating}</b><span class="faint small num"> · ${me.ratings[c].games} ${me.ratings[c].games === 1 ? 'game' : 'games'}</span></span>
             </div>`)}
+          ${me.season ? html`<p class="faint small" style="margin:6px 0 0">${me.season.name} ends ${new Date(me.season.endsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}.</p>` : ''}
         </div>
         <div class="card card-flush">
           <div class="card-head"><h3>Being played now</h3><a class="small" href="/watch">Watch →</a></div>

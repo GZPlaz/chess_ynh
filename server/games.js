@@ -7,6 +7,7 @@ import { HttpError, randomId, categoryFor } from './util.js';
 import { transaction } from './db.js';
 import { eloChange, getRating, setRating } from './ratings.js';
 import { Looks } from './looks.js';
+import { ratingKey, getSeason } from './seasons.js';
 
 export const FIRST_MOVE_MS = 30000;
 const KEEP_ENDED_MS = 20 * 60000;
@@ -47,6 +48,9 @@ export class GameManager {
       incrementMs: row.increment_ms,
       rated: !!row.rated,
       category: row.category,
+      ratingKey: row.rating_key || row.category,
+      pool: row.pool || null,
+      dynamic: !!row.dynamic,
       chess,
       moves,
       clock: { w: row.white_ms, b: row.black_ms },
@@ -95,18 +99,24 @@ export class GameManager {
 
   // ----------------------------------------------------------- creating
 
-  create({ whiteId, blackId, initialMs, incrementMs, rated, tournamentId = null }) {
+  // pool: 'alltime' or 'season', the rating a rated game counts for.
+  // dynamic: the players asked for different pools and the server chose.
+  create({ whiteId, blackId, initialMs, incrementMs, rated, tournamentId = null, pool = 'season', dynamic = false }) {
     const now = this.now();
     const category = categoryFor(initialMs, incrementMs);
-    const wr = getRating(this.db, whiteId, category).rating;
-    const br = getRating(this.db, blackId, category).rating;
+    if (pool !== 'alltime') pool = 'season';
+    const key = ratingKey(this.db, pool, now);
+    const wr = getRating(this.db, whiteId, key).rating;
+    const br = getRating(this.db, blackId, key).rating;
     let id;
     do { id = randomId(8); } while (this.db.prepare('SELECT 1 FROM games WHERE id = ?').get(id));
     this.db.prepare(`
       INSERT INTO games (id, white_id, black_id, initial_ms, increment_ms, rated, category, status,
-                         white_ms, black_ms, last_move_at, white_rating, black_rating, created_at, tournament_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, whiteId, blackId, initialMs, incrementMs, rated ? 1 : 0, category, initialMs, initialMs, now, wr, br, now, tournamentId);
+                         white_ms, black_ms, last_move_at, white_rating, black_rating, created_at, tournament_id,
+                         rating_key, pool, dynamic)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, whiteId, blackId, initialMs, incrementMs, rated ? 1 : 0, category, initialMs, initialMs, now, wr, br, now, tournamentId,
+      key, pool, rated && dynamic ? 1 : 0);
     const g = this.rowToGame(this.db.prepare('SELECT * FROM games WHERE id = ?').get(id));
     this.live.set(id, g);
     this.schedule(g);
@@ -114,7 +124,7 @@ export class GameManager {
   }
 
   // A finished game against a computer, played in the browser.
-  recordBotGame(user, { botId, color, moves, result, reason, initialMs = 0, incrementMs = 0, rated = false, hints = 0, takebacks = 0 }) {
+  recordBotGame(user, { botId, color, moves, result, reason, initialMs = 0, incrementMs = 0, rated = false, hints = 0, takebacks = 0, pool = 'season' }) {
     const bot = getBot(botId);
     if (!bot) throw new HttpError(400, 'Unknown bot');
     if (color !== 'w' && color !== 'b') throw new HttpError(400, 'Bad color');
@@ -137,34 +147,37 @@ export class GameManager {
     const id = randomId(8);
     const im = Number.isInteger(initialMs) && initialMs >= 0 && initialMs <= 3 * 3600000 ? initialMs : 0;
     const inc = Number.isInteger(incrementMs) && incrementMs >= 0 && incrementMs <= 180000 ? incrementMs : 0;
-    // Rated against the bot's fixed rating, in the separate 'computer' rating.
+    // Rated against the bot's fixed rating, in the pool the player picked.
     // Hints, takebacks and very short games make it casual, and so does a
     // flood of games: at most one rated bot game per minute.
     const recent = this.db.prepare(`SELECT 1 FROM games WHERE bot_id IS NOT NULL AND rated = 1 AND ended_at > ?
       AND (white_id = ? OR black_id = ?)`).get(now - 60000, user.id, user.id);
     const isRated = rated === true && hints === 0 && takebacks === 0 && moves.length >= 6 && !recent;
-    const mine = getRating(this.db, user.id, 'computer');
+    if (pool !== 'alltime') pool = 'season';
+    const key = ratingKey(this.db, pool, now);
+    const mine = getRating(this.db, user.id, key);
     let diff = null;
     transaction(this.db, () => {
       if (isRated) {
         const s = result === '1/2-1/2' ? 0.5 : (result === '1-0') === (color === 'w') ? 1 : 0;
         diff = eloChange(mine.rating, mine.games, bot.rating, s);
-        setRating(this.db, user.id, 'computer', Math.max(100, mine.rating + diff), id, now);
+        setRating(this.db, user.id, key, Math.max(100, mine.rating + diff), id, now);
       }
       const w = color === 'w', ur = isRated ? mine.rating : null;
       this.db.prepare(`
         INSERT INTO games (id, white_id, black_id, bot_id, initial_ms, increment_ms, rated, category, moves, status,
-                           result, reason, white_rating, black_rating, white_diff, black_diff, created_at, ended_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'computer', ?, 'ended', ?, ?, ?, ?, ?, ?, ?, ?)
+                           result, reason, white_rating, black_rating, white_diff, black_diff, created_at, ended_at, rating_key, pool)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'computer', ?, 'ended', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(id, w ? user.id : null, w ? null : user.id, bot.id, im, inc, isRated ? 1 : 0,
-        moves.join(' '), result, reason, w ? ur : bot.rating, w ? bot.rating : ur, w ? diff : null, w ? null : diff, now, now);
+        moves.join(' '), result, reason, w ? ur : bot.rating, w ? bot.rating : ur, w ? diff : null, w ? null : diff, now, now,
+        isRated ? key : null, isRated ? pool : null);
       this.db.prepare('UPDATE users SET games_played = games_played + 1 WHERE id = ?').run(user.id);
     });
     if (isRated) {
       const s = result === '1/2-1/2' ? 0.5 : (result === '1-0') === (color === 'w') ? 1 : 0;
       this.onRated(user.id, { gameId: id, moves: moves.slice(), color, score: s });
     }
-    return { id, rated: isRated, ratingDiff: diff, rating: isRated ? Math.max(100, mine.rating + diff) : null };
+    return { id, rated: isRated, ratingDiff: diff, rating: isRated ? Math.max(100, mine.rating + diff) : null, pool: isRated ? pool : null };
   }
 
   // -------------------------------------------------------------- state
@@ -203,6 +216,7 @@ export class GameManager {
       incrementMs: g.incrementMs,
       rated: g.rated,
       category: g.category,
+      ...this.poolInfo(g.rated, g.pool, g.ratingKey, g.dynamic),
       moves: g.moves,
       sans,
       fen: g.chess.fen(),
@@ -242,6 +256,7 @@ export class GameManager {
       reason: row.reason,
       status: row.status,
       category: row.category,
+      ...this.poolInfo(!!row.rated, row.pool, row.rating_key, !!row.dynamic),
       initialMs: row.initial_ms,
       incrementMs: row.increment_ms,
       rated: !!row.rated,
@@ -250,6 +265,13 @@ export class GameManager {
       endedAt: row.ended_at,
       viewerColor: viewerId == null ? null : row.white_id === viewerId ? 'w' : row.black_id === viewerId ? 'b' : null,
     };
+  }
+
+  // Which rating a game counts for, for display.
+  poolInfo(rated, pool, key, dynamic) {
+    if (!rated || !pool) return { pool: null };
+    const season = key?.startsWith('season:') ? getSeason(this.db, Number(key.slice(7))) : null;
+    return { pool, dynamic: !!dynamic, season: season ? season.name : null };
   }
 
   // -------------------------------------------------------------- persist
@@ -390,7 +412,7 @@ export class GameManager {
     if (g.rematchOffer && g.rematchOffer !== color) {
       const ng = this.create({
         whiteId: g.black.id, blackId: g.white.id,
-        initialMs: g.initialMs, incrementMs: g.incrementMs, rated: g.rated,
+        initialMs: g.initialMs, incrementMs: g.incrementMs, rated: g.rated, pool: g.pool || 'season', dynamic: g.dynamic,
       });
       g.rematchId = ng.id;
       g.rematchOffer = null;
@@ -431,13 +453,13 @@ export class GameManager {
     g.drawOffer = null;
     transaction(this.db, () => {
       if (g.rated && !aborted && g.white && g.black) {
-        const wr = getRating(this.db, g.white.id, g.category);
-        const br = getRating(this.db, g.black.id, g.category);
+        const wr = getRating(this.db, g.white.id, g.ratingKey);
+        const br = getRating(this.db, g.black.id, g.ratingKey);
         const s = result === '1-0' ? 1 : result === '0-1' ? 0 : 0.5;
         const dw = eloChange(wr.rating, wr.games, br.rating, s);
         const db = eloChange(br.rating, br.games, wr.rating, 1 - s);
-        setRating(this.db, g.white.id, g.category, Math.max(100, wr.rating + dw), g.id, now);
-        setRating(this.db, g.black.id, g.category, Math.max(100, br.rating + db), g.id, now);
+        setRating(this.db, g.white.id, g.ratingKey, Math.max(100, wr.rating + dw), g.id, now);
+        setRating(this.db, g.black.id, g.ratingKey, Math.max(100, br.rating + db), g.id, now);
         g.ratingDiff = { w: dw, b: db };
       }
       if (!aborted) {

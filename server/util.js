@@ -103,7 +103,7 @@ export function categoryFor(initialMs, incrementMs) {
   return 'rapid';
 }
 
-// 'computer' is the rating for games against the bots, kept apart from the
-// ratings earned against people.
+// Speed labels for games ('computer' for games against the bots). Ratings
+// are no longer split by speed: see seasons.js for the two ratings.
 export const CATEGORIES = ['bullet', 'blitz', 'rapid', 'computer'];
 export const START_RATING = 1200;

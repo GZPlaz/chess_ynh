@@ -16,10 +16,11 @@ import { Placement } from './placement.js';
 import { Tournaments } from './tournaments.js';
 import { levelFor } from '../shared/cosmetics.js';
 import { getRatings } from './ratings.js';
+import { Seasons, seasonKey, normalizePool } from './seasons.js';
 import { BOTS } from '../shared/bots.js';
 import { Chess } from '../shared/chess.js';
 import {
-  HttpError, sendJson, readJson, RateLimiter, CATEGORIES, TIME_CONTROLS, sha256,
+  HttpError, sendJson, readJson, RateLimiter, TIME_CONTROLS, sha256,
 } from './util.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -122,6 +123,9 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
     announce: (actor, n) => site.send(actor, n),
   });
 
+  // A new season: everyone's page picks up the new seasonal ratings.
+  const seasons = new Seasons(db, mod, { onChange: (s) => broadcastAll('season', { season: s }) });
+
   // ------------------------------------------------------------- helpers
 
   const isSecure = (req) => req.socket.encrypted || (trustProxy && req.headers['x-forwarded-proto'] === 'https');
@@ -142,6 +146,7 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
         bio: user.bio,
         createdAt: user.createdAt,
         ratings: getRatings(db, user.id),
+        season: seasons.current(),
         activeGameId: active?.id ?? null,
         role: user.role,
         assist: user.assist,
@@ -263,17 +268,22 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
         SUM(CASE WHEN (white_id = $id AND result = '1-0') OR (black_id = $id AND result = '0-1') THEN 1 ELSE 0 END) AS wins,
         COUNT(*) AS total
       FROM games WHERE (white_id = $id OR black_id = $id) AND bot_id IS NOT NULL`).get({ $id: row.id });
-    const history = {};
-    for (const c of CATEGORIES) {
-      history[c] = db.prepare('SELECT rating, at FROM rating_history WHERE user_id = ? AND category = ? ORDER BY at, id')
-        .all(row.id, c).map((r) => ({ rating: r.rating, at: r.at }));
-    }
+    const season = seasons.current();
+    const hist = (key) => db.prepare('SELECT rating, at FROM rating_history WHERE user_id = ? AND category = ? ORDER BY at, id')
+      .all(row.id, key).map((r) => ({ rating: r.rating, at: r.at }));
+    const history = { alltime: hist('alltime'), season: hist(seasonKey(season.id)) };
+    // Past seasons this player took part in, best first.
+    const pastSeasons = db.prepare(`SELECT s.id, s.name, r.rating, r.games, r.peak FROM ratings r
+      JOIN seasons s ON r.category = 'season:' || s.id
+      WHERE r.user_id = ? AND r.games > 0 AND s.id != ? ORDER BY s.id DESC LIMIT 12`).all(row.id, season.id);
     const active = games.activeGameFor(row.id);
     return {
       username: row.username,
       bio: row.bio,
       createdAt: row.created_at,
       ratings: getRatings(db, row.id),
+      season,
+      pastSeasons,
       stats: { wins: stats.wins || 0, losses: stats.losses || 0, draws: stats.draws || 0, total: stats.total || 0 },
       botStats: { wins: botStats.wins || 0, total: botStats.total || 0 },
       history,
@@ -302,13 +312,35 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
     return { games: rows.map((r) => games.summary(r, row.id)), more: rows.length === limit };
   });
 
+  // ?pool=alltime, or ?pool=season (the current one) with an optional &season=<id>.
   route('GET', '/api/leaderboard', (ctx) => {
-    const cat = ctx.query.get('category') || 'blitz';
-    if (!CATEGORIES.includes(cat)) throw new HttpError(400, 'Unknown category');
+    const pool = ctx.query.get('pool') === 'alltime' ? 'alltime' : 'season';
+    const current = seasons.current();
+    let season = null;
+    if (pool === 'season') {
+      const id = parseInt(ctx.query.get('season') || '', 10);
+      season = (id && seasons.list().find((x) => x.id === id)) || current;
+    }
+    const key = pool === 'alltime' ? 'alltime' : seasonKey(season.id);
     const rows = db.prepare(`
       SELECT u.id, u.username, r.rating, r.games, r.peak FROM ratings r JOIN users u ON u.id = r.user_id
-      WHERE r.category = ? AND r.games > 0 AND u.banned_at IS NULL ORDER BY r.rating DESC, r.games DESC LIMIT 100`).all(cat);
-    return { category: cat, players: rows.map(({ id, ...r }) => ({ ...r, look: games.looks.of(id) })) };
+      WHERE r.category = ? AND r.games > 0 AND u.banned_at IS NULL ORDER BY r.rating DESC, r.games DESC LIMIT 100`).all(key);
+    return {
+      pool, season, current, seasons: seasons.list(),
+      players: rows.map(({ id, ...r }) => ({ ...r, look: games.looks.of(id) })),
+    };
+  });
+
+  route('GET', '/api/seasons', () => ({ current: seasons.current(), seasons: seasons.list() }));
+  route('POST', '/api/owner/season', async (ctx) => {
+    const b = await ctx.body();
+    if (b.action === 'rename') return { season: seasons.rename(ctx.user, b.name) };
+    if (b.action === 'end-date') return { season: seasons.setEnd(ctx.user, Number(b.endsAt)) };
+    if (b.action === 'end-now') {
+      if (b.confirm !== true) throw new HttpError(400, 'Confirm to end the season now.');
+      return { season: seasons.endNow(ctx.user) };
+    }
+    throw new HttpError(400, 'Unknown action');
   });
 
   route('GET', '/api/stats', () => {
@@ -408,8 +440,8 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
   route('POST', '/api/seeks', async (ctx) => {
     const user = requireUser(ctx);
     if (!userStreams.has(user.id)) throw new HttpError(409, 'Connection not ready yet, try again in a second.');
-    const { tc, rated } = await ctx.body();
-    return lobby.createSeek(user, tc, rated !== false);
+    const { tc, rated, pool } = await ctx.body();
+    return lobby.createSeek(user, tc, rated !== false, normalizePool(pool, 'any'));
   });
   route('DELETE', '/api/seeks', (ctx) => { lobby.cancelSeek(requireUser(ctx).id); return { ok: true }; });
   route('POST', '/api/seeks/:id/accept', (ctx) => lobby.acceptSeek(requireUser(ctx), ctx.params.id));
@@ -417,7 +449,7 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
   route('POST', '/api/challenges', async (ctx) => {
     const user = requireUser(ctx);
     const body = await ctx.body();
-    return { challenge: lobby.createChallenge(user, { tc: body.tc, rated: body.rated === true, color: body.color }) };
+    return { challenge: lobby.createChallenge(user, { tc: body.tc, rated: body.rated === true, color: body.color, pool: body.pool }) };
   });
   route('GET', '/api/challenges/:code', (ctx) => {
     const c = lobby.getChallenge(ctx.params.code);
@@ -668,6 +700,7 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
     games.shutdown();
     placement.close();
     tournaments.stop();
+    clearInterval(seasonTimer);
     for (const set of userStreams.values()) for (const r of set) r.end();
     for (const r of anonStreams) r.end();
     db.close();
@@ -683,6 +716,8 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
   sweepOld();
   const sweep = setInterval(sweepOld, 10 * 60000);
   sweep.unref();
+  const seasonTimer = setInterval(() => seasons.tick(), 60000);
+  seasonTimer.unref();
 
   server.closeAllStreams = () => {
     for (const set of games.watchers.values()) for (const w of set) w.res.end();
@@ -690,5 +725,5 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
     for (const r of anonStreams) r.end();
   };
 
-  return { server, db, games, lobby, mod, site, placement, tournaments, sweep: sweepOld };
+  return { server, db, games, lobby, mod, site, placement, tournaments, seasons, sweep: sweepOld };
 }
