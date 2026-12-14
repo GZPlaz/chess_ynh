@@ -29,10 +29,12 @@ export function getRating(db, userId, key) {
 
 // { alltime, season } for the current season.
 export function getRatings(db, userId, now = Date.now()) {
-  return {
-    alltime: getRating(db, userId, 'alltime'),
-    season: getRating(db, userId, seasonKey(currentSeason(db, now).id)),
-  };
+  const alltime = getRating(db, userId, 'alltime');
+  const out = { alltime, season: getRating(db, userId, seasonKey(currentSeason(db, now).id)) };
+  // Pages still running code from before ratings were merged look for these
+  // names: give them the all-time rating so they keep working until reloaded.
+  for (const old of ['bullet', 'blitz', 'rapid', 'computer']) out[old] = alltime;
+  return out;
 }
 
 export function setRating(db, userId, category, rating, gameId, at) {

@@ -288,6 +288,7 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
     const hist = (key) => db.prepare('SELECT rating, at FROM rating_history WHERE user_id = ? AND category = ? ORDER BY at, id')
       .all(row.id, key).map((r) => ({ rating: r.rating, at: r.at }));
     const history = { alltime: hist('alltime'), season: hist(seasonKey(season.id)) };
+    for (const old of ['bullet', 'blitz', 'rapid', 'computer']) history[old] = history.alltime; // for pages on old code
     // Past seasons this player took part in, best first.
     const pastSeasons = db.prepare(`SELECT s.id, s.name, r.rating, r.games, r.peak FROM ratings r
       JOIN seasons s ON r.category = 'season:' || s.id
@@ -621,7 +622,9 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
       if (!stat.isFile()) continue;
       const ext = path.extname(file).toLowerCase();
       // Vendored files carry their version in the name, so they never change.
-      const cache = decoded.startsWith('/vendor/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+      // The site's own code is never stored, so a browser can't keep running
+      // an old copy after an upgrade (Safari reused cached modules).
+      const cache = decoded.startsWith('/vendor/') ? 'public, max-age=31536000, immutable' : 'no-store';
       const etag = `"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`;
       if (req.headers['if-none-match'] === etag) {
         res.writeHead(304, { ETag: etag, 'Cache-Control': cache, ...SECURITY_HEADERS });
