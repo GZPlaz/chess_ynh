@@ -214,6 +214,23 @@ test('bot games are validated and stored', async () => {
   }
 });
 
+test('the app shell loads the app once, under the URL the views import', async () => {
+  const app = await start();
+  try {
+    const res = await fetch(app.base + '/play');
+    const page = await res.text();
+    // A second URL for app.js (say with ?v=) starts a second copy of the app: two screens.
+    assert.equal((page.match(/<script[^>]*src="\/js\/app\.js"/g) || []).length, 1);
+    assert.doesNotMatch(page, /app\.js\?/);
+    assert.match(page, /<meta name="rookery-build" content="[0-9a-f]{12}">/);
+    assert.ok(res.headers.get('x-rookery-build'));
+    const js = await fetch(app.base + '/js/app.js');
+    assert.equal(js.headers.get('cache-control'), 'no-store');
+  } finally {
+    await app.stop();
+  }
+});
+
 test('static files and path traversal', async () => {
   const app = await start();
   try {

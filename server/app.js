@@ -601,11 +601,13 @@ export function createApp({ dbPath = ':memory:', trustProxy = false, ownerName =
 
   // ---------------------------------------------------------------- static
 
-  // The app shell names the build, and loads the app under it so no cache
-  // can hand an old copy to a new page.
+  // The app shell names the build (code files are sent no-store, so they are
+  // always fresh).
   const indexHtml = () => fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8')
     .replace('<script type="module" src="/js/app.js"></script>',
-      `<meta name="rookery-build" content="${BUILD}">\n  <script type="module" src="/js/app.js?v=${BUILD}"></script>`)
+      // app.js keeps its plain URL: the views import it by that URL, and a
+      // second URL would start a second copy of the whole app.
+      `<meta name="rookery-build" content="${BUILD}">\n  <script type="module" src="/js/app.js"></script>`)
     .replace('href="/css/app.css"', `href="/css/app.css?v=${BUILD}"`);
 
   function serveStatic(req, res, pathname) {
