@@ -63,6 +63,12 @@ export class Board {
     this._up = this._onUp.bind(this);
     this.root.addEventListener('pointerdown', this._down);
     this.root.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Escape drops a premove or a selection.
+    this._key = (e) => {
+      if (e.key !== 'Escape' || this.drag) return;
+      if (!this.cancelPremove() && this.selected) { this.selected = null; this._renderHighlights(); }
+    };
+    window.addEventListener('keydown', this._key);
     this.unsub = settings.onChange((k, v) => {
       if (k === 'coordinates') { this.opts.coordinates = v; this._renderCoords(); }
       if (k === 'showDests') { this.opts.showDests = v; this._renderHighlights(); }
@@ -74,6 +80,7 @@ export class Board {
 
   destroy() {
     this.unsub?.();
+    window.removeEventListener('keydown', this._key);
     window.removeEventListener('pointermove', this._move);
     window.removeEventListener('pointerup', this._up);
     this.root.remove();
@@ -130,7 +137,11 @@ export class Board {
     const next = {};
     const fresh = []; // squares needing a node
     for (const [sq, code] of Object.entries(pieces)) {
-      if (old[sq] && this.pieces[sq] === code) { next[sq] = old[sq]; }
+      if (old[sq] && this.pieces[sq] === code) {
+        next[sq] = old[sq];
+        // Put it back on its square in case a drag left it elsewhere.
+        if (old[sq] !== this.drag?.node) this._place(old[sq], sq);
+      }
       else fresh.push(sq);
     }
     const vanished = Object.keys(old).filter((sq) => next[sq] !== old[sq]);
@@ -182,6 +193,17 @@ export class Board {
   }
 
   setPremove(sqs) { this.premoveSq = sqs; this._renderHighlights(); }
+
+  // Drop a queued premove (and any half-made one), telling the owner.
+  cancelPremove() {
+    const had = !!this.premoveSq || (this.selected && this._isPremoveMode(this.selected));
+    if (!had) return false;
+    this.premoveSq = null;
+    this.selected = null;
+    this.opts.onPremove?.(null);
+    this._renderHighlights();
+    return true;
+  }
 
   // ------------------------------------------------------------- rendering
 
@@ -329,6 +351,8 @@ export class Board {
     const sq = this._sqAt(e.clientX, e.clientY);
     if (!sq) return;
     if (e.button === 2) {
+      // Right-click first cancels a premove, as on most sites.
+      if (this.cancelPremove()) { e.preventDefault(); return; }
       this.drawing = { from: sq, to: sq };
       window.addEventListener('pointermove', this._move);
       window.addEventListener('pointerup', this._up);
@@ -336,7 +360,8 @@ export class Board {
     }
     if (e.button !== 0) return;
     this.clearUserDrawings();
-    if (this.premoveSq && !this.selected) {
+    // Any left click drops the queued premove; it may set up a new one below.
+    if (this.premoveSq) {
       this.premoveSq = null;
       this.opts.onPremove?.(null);
     }
@@ -400,7 +425,10 @@ export class Board {
     if (d.started && to && to !== d.from) {
       this._skipAnim = to;
       d.node.classList.add('no-anim');
+      const premove = this._isPremoveMode(d.from);
       if (this._tryMove(d.from, to)) {
+        // A premove has not happened yet: the piece goes back until it does.
+        if (premove) { this._place(d.node, d.from); this._skipAnim = null; }
         requestAnimationFrame(() => d.node.classList.remove('no-anim'));
         return;
       }
